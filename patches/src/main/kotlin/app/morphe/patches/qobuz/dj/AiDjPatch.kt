@@ -1,0 +1,74 @@
+package app.morphe.patches.qobuz.dj
+
+import app.morphe.patcher.Fingerprint
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
+import app.morphe.patcher.extensions.InstructionExtensions.instructions
+import app.morphe.patcher.patch.ApkFileType
+import app.morphe.patcher.patch.AppTarget
+import app.morphe.patcher.patch.Compatibility
+import app.morphe.patcher.patch.bytecodePatch
+import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
+import com.android.tools.smali.dexlib2.iface.reference.MethodReference
+
+private const val BRIDGE = "Lapp/morphe/extension/qobuzdj/DjBridge;"
+
+// The class names below are R8 names and are only valid for this exact build.
+private val QOBUZ = Compatibility(
+    name = "Qobuz",
+    packageName = "com.qobuz.music",
+    apkFileType = ApkFileType.APK,
+    targets = listOf(AppTarget(version = "10.3.0.2")),
+)
+
+/** Builds the ExoPlayer. Called again by the extension to create the second deck. */
+private object PlayerFactory : Fingerprint(
+    definingClass = "Ljn9;", name = "a", returnType = "Lx46;", parameters = listOf(),
+)
+
+/** Qobuz's local player wrapper. p1 is the ExoPlayer that the user hears. */
+private object LocalPlayerInit : Fingerprint(definingClass = "Ljo9;", name = "<init>")
+
+/** Media3 DefaultAudioSink constructor. */
+private object SinkInit : Fingerprint(definingClass = "Llr4;", name = "<init>")
+
+/** DefaultAudioSink.handleBuffer, the PCM tap used for beat detection. */
+private object HandleBuffer : Fingerprint(
+    definingClass = "Llr4;", name = "m", returnType = "Z",
+    parameters = listOf("I", "J", "Ljava/nio/ByteBuffer;"),
+)
+
+@Suppress("unused")
+val aiDjPatch = bytecodePatch(
+    name = "AI DJ",
+    description = "Beat matches and crossfades from one track into the next.",
+) {
+    compatibleWith(QOBUZ)
+    extendWith("extensions/extension.mpe")
+
+    execute {
+        PlayerFactory.method.addInstructions(
+            0, "invoke-static/range { p0 .. p0 }, $BRIDGE->onFactory(Ljava/lang/Object;)V",
+        )
+
+        fun afterSuper(fingerprint: Fingerprint, register: String, hook: String) {
+            val method = fingerprint.method
+            val index = method.instructions.indexOfFirst {
+                val ref = (it as? ReferenceInstruction)?.reference as? MethodReference
+                ref?.name == "<init>" && ref.definingClass == "Ljava/lang/Object;"
+            }
+            check(index >= 0) { "super() call not found" }
+            method.addInstructions(
+                index + 1,
+                "invoke-static/range { $register .. $register }, $BRIDGE->$hook(Ljava/lang/Object;)V",
+            )
+        }
+        afterSuper(LocalPlayerInit, "p1", "onPlayer")
+        afterSuper(SinkInit, "p0", "onSink")
+
+        HandleBuffer.method.addInstructions(
+            0,
+            "invoke-static/range { p0 .. p4 }, " +
+                "$BRIDGE->onBuffer(Ljava/lang/Object;IJLjava/nio/ByteBuffer;)V",
+        )
+    }
+}
