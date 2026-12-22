@@ -13,6 +13,18 @@ public final class BeatAnalyzer {
     private double low, full, bass, lastFull, lastBass;
     private long lastPts = Long.MIN_VALUE;
     public long firstPts = Long.MIN_VALUE;
+    private long firstSoundUs = Long.MIN_VALUE, lastSoundUs = Long.MIN_VALUE;
+    private static final double AUDIBLE = 1e-5; // mean square, about -50 dBFS
+
+    /** Time from the first buffer to the first audible sound, or -1 if only silence. */
+    public synchronized long leadingSilenceUs() {
+        return firstSoundUs == Long.MIN_VALUE ? -1 : firstSoundUs - firstPts;
+    }
+
+    /** Time from the first buffer to the last audible sound, or -1 if only silence. */
+    public synchronized long lastSoundOffsetUs() {
+        return lastSoundUs == Long.MIN_VALUE ? -1 : lastSoundUs - firstPts;
+    }
 
     public static final class Grid {
         public final double periodUs;
@@ -49,12 +61,17 @@ public final class BeatAnalyzer {
                 onset[k] = (float) (Math.max(0, f - lastFull) + Math.max(0, l - lastBass));
                 time[k] = pts + (i + 1 - hop / 2) * 1_000_000L / rate;
                 count++;
+                if (full / inHop > AUDIBLE) {
+                    if (firstSoundUs == Long.MIN_VALUE) firstSoundUs = time[k];
+                    lastSoundUs = time[k];
+                }
                 lastFull = f; lastBass = l; full = bass = 0; inHop = 0;
             }
         }
     }
 
-    private void reset() {
+    public synchronized void reset() {
+        lastPts = firstSoundUs = lastSoundUs = Long.MIN_VALUE;
         count = inHop = 0;
         full = bass = low = lastFull = lastBass = 0;
         firstPts = Long.MIN_VALUE;

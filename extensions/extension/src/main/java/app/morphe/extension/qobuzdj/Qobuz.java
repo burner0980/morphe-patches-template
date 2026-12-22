@@ -67,14 +67,24 @@ final class Qobuz {
         call(deck, "g0", new Class<?>[]{type(deck, "sf1"), boolean.class}, call(main, "D"), false);
     }
 
-    static Object nextItem(Object p) {
-        int repeat = (Integer) call(p, "k");
-        if (repeat == 1) return null; // repeat one
+    static int repeatMode(Object p) { return (Integer) call(p, "k"); }   // 1 = one, 2 = all
+    static int index(Object p) { return (Integer) call(p, "j0"); }
+    static void seekTo(Object p, int index, long ms) {
+        call(p, "p", new Class<?>[]{int.class, long.class}, index, ms);
+    }
+    static int count(Object p) { return (Integer) call(call(p, "s0"), "o"); }
+
+    /** The index the queue itself would play next, or -1. */
+    static int naturalNext(Object p) {
+        int repeat = repeatMode(p);
+        if (repeat == 1) return -1;
+        return (Integer) call(call(p, "s0"), "e",
+                new Class<?>[]{int.class, int.class, boolean.class}, index(p), repeat, shuffle(p));
+    }
+
+    static Object itemAt(Object p, int index) {
+        if (index < 0 || index >= count(p)) return null;
         Object timeline = call(p, "s0");
-        int next = (Integer) call(timeline, "e",
-                new Class<?>[]{int.class, int.class, boolean.class},
-                call(p, "j0"), repeat, shuffle(p));
-        if (next < 0) return null;
         try {
             Class<?> windowType = type(p, "csg");
             Object window = windowType.getConstructor().newInstance();
@@ -87,7 +97,7 @@ final class Qobuz {
             }
             if (get == null) return null;
             get.setAccessible(true);
-            get.invoke(timeline, next, window, 0L);
+            get.invoke(timeline, index, window, 0L);
             return field(window, "c");
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException(e);

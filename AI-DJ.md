@@ -14,7 +14,10 @@ tempo and beat detection; nothing is sent to a model or server.
 Morphe re-signs the app, so uninstall the store version first (downloads are lost).
 
 ## Behaviour
-- About 65 s before the end, a silent second player listens to 16 s of the next track.
+- About 110 s before the end, a silent second player listens to the start of the next
+  track, then to the last 30 s of the current one.
+- Silence (below about -50 dBFS) at the end of one track and start of the next is skipped.
+- With shuffle on, tracks already heard are passed over until the queue has had a turn.
 - Tempos within 8% (including half/double time): beat-aligned fade of 16 beats (6-12 s),
   then the new track eases back to its own tempo.
 - Otherwise: a plain 6 s equal-power crossfade.

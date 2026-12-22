@@ -15,7 +15,7 @@ import android.util.Log;
  * current one while A jumps to the next track and fades in.
  */
 final class DjEngine implements Runnable {
-    private enum State { IDLE, SCOUT, SCOUTED, SYNC, FADE, RECOVER, SKIP }
+    private enum State { IDLE, SCOUT, TAIL, SCOUTED, SYNC, FADE, RECOVER, SKIP }
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Application app;
@@ -28,12 +28,16 @@ final class DjEngine implements Runnable {
     private float speed = 1, bSpeed = 1, volume = 1;
     private long fadeMs, faded, lastTick, fadeStarted;
     private boolean nudged, stopped;
-    private int errors;
+    private int errors, nextIndex = -1, expected = -1;
+    private final ShuffleMemory memory;
+    private String naturalId;
+    private long endMs, leadMs, tailFrom; // where this track's sound ends, next one's starts
 
     DjEngine(Application app, Object factory, Object player) {
         this.app = app;
         this.factory = factory;
         this.a = player;
+        this.memory = new ShuffleMemory(app);
     }
 
     void start() { handler.postDelayed(this, 1000); }
@@ -66,16 +70,31 @@ final class DjEngine implements Runnable {
 
         String id = Qobuz.id(Qobuz.currentItem(a));
         if (id == null || !id.equals(currentId)) {
+            int arrived = id == null ? -1 : Qobuz.index(a);
+            int wanted = expected; // reset() clears it
             reset();
+            if (id == null) return;
+            // The queue moved on by itself (or Next was pressed) to a track already heard.
+            if (arrived == wanted && Qobuz.shuffle(a) && memory.contains(id)) {
+                int better = memory.pick(a);
+                if (better >= 0 && !memory.contains(Qobuz.id(Qobuz.itemAt(a, better)))) {
+                    expected = -1;
+                    Qobuz.seekTo(a, better, 0);
+                    return;
+                }
+            }
             currentId = id;
+            memory.add(id);
+            expected = Qobuz.naturalNext(a);
             return;
         }
+        expected = Qobuz.naturalNext(a);
         long duration = Qobuz.duration(a), position = Qobuz.position(a);
         boolean playing = Qobuz.state(a) == 3 && Qobuz.playWhenReady(a);
         if (duration < 90_000) return; // also covers unknown duration
-        long remaining = duration - position;
+        long remaining = (endMs > 0 ? endMs : duration) - position;
 
-        if (state != State.IDLE && remaining > 75_000) { reset(); currentId = id; return; }
+        if (state != State.IDLE && duration - position > 120_000) { reset(); currentId = id; return; }
         if (!playing) {
             if (b != null) Qobuz.setPlayWhenReady(b, false);
             return;
@@ -83,11 +102,15 @@ final class DjEngine implements Runnable {
 
         switch (state) {
             case IDLE:
-                if (remaining <= 65_000 && remaining > 30_000) scout();
+                if (remaining <= 110_000 && remaining > 50_000) scout();
                 break;
             case SCOUT:
                 Qobuz.setPlayWhenReady(b, true);
-                if (Qobuz.position(b) >= 16_000 || remaining < 28_000) finishScout();
+                if (Qobuz.position(b) >= 16_000 || remaining < 55_000) finishScout();
+                break;
+            case TAIL:
+                Qobuz.setPlayWhenReady(b, true);
+                if (Qobuz.state(b) == 4 || remaining < 28_000) finishTail(duration);
                 break;
             case SCOUTED:
                 if (!stillNext()) { reset(); currentId = id; break; }
@@ -102,7 +125,9 @@ final class DjEngine implements Runnable {
     }
 
     private void scout() {
-        nextItem = Qobuz.nextItem(a);
+        nextIndex = memory.pick(a);
+        nextItem = Qobuz.itemAt(a, nextIndex);
+        naturalId = Qobuz.id(Qobuz.itemAt(a, Qobuz.naturalNext(a)));
         if (nextItem == null || usbOutput() || gaplessAlbum()) { state = State.SKIP; return; }
         nextId = Qobuz.id(nextItem);
         DjBridge.deckTap = null;
@@ -127,22 +152,41 @@ final class DjEngine implements Runnable {
     }
 
     private boolean stillNext() {
-        String id = Qobuz.id(Qobuz.nextItem(a));
-        return id != null && id.equals(nextId);
+        String natural = Qobuz.id(Qobuz.itemAt(a, Qobuz.naturalNext(a)));
+        return natural != null && natural.equals(naturalId)
+                && nextId.equals(Qobuz.id(Qobuz.itemAt(a, nextIndex)));
     }
 
     private void finishScout() {
         DjBridge.Tap tap = DjBridge.deckTap;
         in = null;
+        leadMs = 0;
         if (tap != null && tap.beats.firstPts != Long.MIN_VALUE) {
             long first = tap.beats.firstPts;
+            long lead = tap.beats.leadingSilenceUs();
+            if (lead > 300_000) leadMs = lead / 1000 - 100;
             BeatAnalyzer.Grid g = tap.beats.analyze(first + 500_000, first + 16_000_000);
             if (g != null) in = new BeatAnalyzer.Grid(g.periodUs, g.anchorUs - first);
         }
         Qobuz.setPlayWhenReady(b, false);
         Qobuz.setItem(b, Qobuz.currentItem(a));
-        Qobuz.seek(b, Qobuz.duration(a) - 20_000);
+        tailFrom = Qobuz.duration(a) - 30_000;
+        Qobuz.seek(b, tailFrom);
+        if (tap != null) tap.beats.reset();
         Qobuz.prepare(b);
+        state = State.TAIL;
+    }
+
+    /** Finds where this track goes quiet, having played its last 30 seconds silently. */
+    private void finishTail(long duration) {
+        DjBridge.Tap tap = DjBridge.deckTap;
+        endMs = 0;
+        // Trim only after hearing the whole tail. All silence means leave the track alone.
+        if (tap != null && Qobuz.state(b) == 4) {
+            long last = tap.beats.lastSoundOffsetUs();
+            if (last >= 0) endMs = Math.min(duration, tailFrom + last / 1000 + 200);
+        }
+        Qobuz.setPlayWhenReady(b, false);
         state = State.SCOUTED;
     }
 
@@ -201,7 +245,8 @@ final class DjEngine implements Runnable {
         Qobuz.setVolume(b, volume);
         Qobuz.setVolume(a, 0);
         Qobuz.setSpeed(a, speed);
-        Qobuz.next(a);
+        Qobuz.seekTo(a, nextIndex, leadMs);
+        memory.add(nextId);
         fadeMs = Math.min(fadeMs, remaining);
         faded = 0;
         nudged = false;
@@ -291,6 +336,8 @@ final class DjEngine implements Runnable {
     private void finish() {
         state = State.IDLE;
         currentId = null;
+        expected = -1;
+        endMs = 0;
     }
 
     private void reset() {
