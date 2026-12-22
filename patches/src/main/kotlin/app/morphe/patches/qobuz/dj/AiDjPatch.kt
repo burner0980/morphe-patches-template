@@ -7,6 +7,8 @@ import app.morphe.patcher.patch.ApkFileType
 import app.morphe.patcher.patch.AppTarget
 import app.morphe.patcher.patch.Compatibility
 import app.morphe.patcher.patch.bytecodePatch
+import app.morphe.patcher.patch.resourcePatch
+import org.w3c.dom.Element
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 
@@ -48,6 +50,32 @@ private object HandleBuffer : Fingerprint(
     parameters = listOf("I", "J", "Ljava/nio/ByteBuffer;"),
 )
 
+/** Adds the "Qobuz DJ" settings screen with its own launcher icon. */
+private val settingsScreen = resourcePatch {
+    execute {
+        document("AndroidManifest.xml").use { document ->
+            fun element(tag: String, vararg attributes: Pair<String, String>): Element =
+                document.createElement(tag).also { e ->
+                    attributes.forEach { e.setAttribute("android:${it.first}", it.second) }
+                }
+
+            val activity = element(
+                "activity",
+                "name" to "app.morphe.extension.qobuzdj.DjSettingsActivity",
+                "label" to "Qobuz DJ",
+                "exported" to "true",
+                "taskAffinity" to "app.morphe.qobuzdj",
+                "theme" to "@android:style/Theme.DeviceDefault.DayNight",
+            )
+            val filter = element("intent-filter")
+            filter.appendChild(element("action", "name" to "android.intent.action.MAIN"))
+            filter.appendChild(element("category", "name" to "android.intent.category.LAUNCHER"))
+            activity.appendChild(filter)
+            document.getElementsByTagName("application").item(0).appendChild(activity)
+        }
+    }
+}
+
 @Suppress("unused")
 val aiDjPatch = bytecodePatch(
     name = "AI DJ",
@@ -55,6 +83,7 @@ val aiDjPatch = bytecodePatch(
 ) {
     compatibleWith(QOBUZ)
     extendWith("extensions/extension.mpe")
+    dependsOn(settingsScreen)
 
     execute {
         PlayerFactory.method.addInstructions(

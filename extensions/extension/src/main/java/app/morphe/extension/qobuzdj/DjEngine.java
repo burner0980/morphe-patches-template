@@ -45,6 +45,7 @@ final class DjEngine implements Runnable {
     private float gain = 1, nextGain = 1, outVolume = 1;
     private BassSwap bassOld, bassNew;
     private double outPhrase = -1; // media time of a beat that starts a phrase
+    private final DjSettings settings;
     private int errors, nextIndex = -1, expected = -1;
     private final DjSelector memory;
     private String naturalId;
@@ -52,6 +53,7 @@ final class DjEngine implements Runnable {
 
     DjEngine(Application app, Object factory, Object player) {
         this.app = app;
+        this.settings = new DjSettings(app);
         this.factory = factory;
         this.a = player;
         this.memory = new DjSelector(app);
@@ -99,6 +101,15 @@ final class DjEngine implements Runnable {
         if (state == State.FADE) { fade(dt); return; }
         if (state == State.RECOVER) { recover(dt); return; }
 
+        if (!settings.enabled()) {
+            if (currentId != null || state != State.IDLE) {
+                reset();
+                lastItem = null;
+                gain = 1;
+                Qobuz.setVolume(a, 1);
+            }
+            return;
+        }
         memory.collectPins(a);
         String id = Qobuz.id(Qobuz.currentItem(a));
         if (id == null || !id.equals(currentId)) {
@@ -108,7 +119,7 @@ final class DjEngine implements Runnable {
             reset();
             if (id == null) return;
             // The queue moved on by itself (or Next was pressed) to a track already heard.
-            if (arrived == wanted && !memory.albumMode(a) && memory.contains(id)
+            if (arrived == wanted && settings.reorder() && !memory.albumMode(a) && memory.contains(id)
                     && !memory.isPinned(id)) {
                 java.util.List<Integer> better = memory.candidates(a, memory.period(id));
                 if (!better.isEmpty()) {
@@ -121,7 +132,7 @@ final class DjEngine implements Runnable {
             memory.add(Qobuz.currentItem(a));
             lastItem = Qobuz.currentItem(a);
             lastPosition = lastDuration = 0;
-            gain = memory.albumMode(a) ? 1 : memory.gain(id);
+            gain = memory.albumMode(a) ? 1 : gainFor(id);
             Qobuz.setVolume(a, gain);
             expected = Qobuz.naturalNext(a);
             return;
@@ -177,9 +188,13 @@ final class DjEngine implements Runnable {
         if (Qobuz.repeatMode(a) == 1 || usbOutput() || memory.albumMode(a)) { state = State.SKIP; return; }
         askForMore();
         analyseCurrent();
-        options = memory.holdsNext(a)
-                ? java.util.Collections.singletonList(Qobuz.naturalNext(a))
-                : memory.candidates(a, currentPeriod);
+        int natural = Qobuz.naturalNext(a);
+        if (!settings.reorder() || memory.holdsNext(a)) {
+            options = natural < 0 ? java.util.Collections.<Integer>emptyList()
+                    : java.util.Collections.singletonList(natural);
+        } else {
+            options = memory.candidates(a, currentPeriod);
+        }
         if (options.isEmpty()) return; // autoplay may still be loading: try again shortly
         DjBridge.deckTap = null;
         DjBridge.buildingDeck = true;
@@ -199,7 +214,7 @@ final class DjEngine implements Runnable {
     private void askForMore() {
         Object controller = queueController;
         int size = Qobuz.count(a);
-        if (controller == null || size == askedAtSize || memory.freshCount(a) > 3) return;
+        if (!settings.autoplay() || controller == null || size == askedAtSize || memory.freshCount(a) > 3) return;
         askedAtSize = size;
         Qobuz.call(controller, "C", new Class<?>[]{boolean.class}, true);
     }
@@ -275,7 +290,7 @@ final class DjEngine implements Runnable {
             memory.learnLoudness(nextId, tap.beats.loudness(Long.MAX_VALUE));
             memory.learnKey(nextId, tap.beats.key(first, first + 17_000_000));
             long silence = tap.beats.leadingSilenceUs();
-            if (silence > 300_000) lead = silence / 1000 - 100;
+            if (settings.trim() && silence > 300_000) lead = silence / 1000 - 100;
             BeatAnalyzer.Grid g = tap.beats.analyze(first + 500_000, first + 16_000_000);
             if (g != null) {
                 grid = new BeatAnalyzer.Grid(g.periodUs, g.anchorUs - first);
@@ -302,7 +317,7 @@ final class DjEngine implements Runnable {
         nextId = Qobuz.id(nextItem);
         in = bestGrid;
         leadMs = bestLead;
-        nextGain = memory.gain(nextId);
+        nextGain = gainFor(nextId);
         queueNext();
 
         Qobuz.setPlayWhenReady(b, false);
@@ -319,7 +334,7 @@ final class DjEngine implements Runnable {
         DjBridge.Tap tap = DjBridge.deckTap;
         endMs = 0;
         // Trim only after hearing the whole tail. All quiet means leave the track alone.
-        if (tap != null && Qobuz.state(b) == 4) {
+        if (settings.trim() && tap != null && Qobuz.state(b) == 4) {
             long last = loud > 0 ? tap.beats.lastBodyOffsetUs(loud) : tap.beats.lastSoundOffsetUs();
             if (last >= 0) endMs = Math.min(duration, tailFrom + last / 1000 + 200);
         }
@@ -333,7 +348,7 @@ final class DjEngine implements Runnable {
         speed = 1;
         fadeMs = 6000;
         DjBridge.Tap tap = DjBridge.mainTap();
-        if (in != null && tap != null && tap.positionUs != Long.MIN_VALUE) {
+        if (settings.beatMatch() && in != null && tap != null && tap.positionUs != Long.MIN_VALUE) {
             long played = tap.positionUs + (SystemClock.elapsedRealtime() - tap.positionAt) * 1000;
             // Never read past this track's end: the sink may already hold the next one.
             BeatAnalyzer.Grid out = tap.beats.analyze(played - 25_000_000, played + (remaining - 200) * 1000);
@@ -359,6 +374,7 @@ final class DjEngine implements Runnable {
         if (!BeatAnalyzer.harmonic(memory.key(currentId), memory.key(nextId))) {
             fadeMs = Math.min(fadeMs, 6000);
         }
+        fadeMs = Math.min(fadeMs, settings.fadeSeconds() * 1000L);
         Qobuz.seek(b, position + 150);
         Qobuz.setPlayWhenReady(b, true);
         bSpeed = 1;
@@ -432,12 +448,15 @@ final class DjEngine implements Runnable {
         state = State.FADE;
     }
 
+    private float gainFor(String id) { return settings.levelling() ? memory.gain(id) : 1; }
+
     private long phraseWait() {
         return outPhrase < 0 || outPeriod <= 0 ? 0 : Math.min(8000, Math.round(16 * outPeriod));
     }
 
     /** Old track keeps the bass for the first 40% of the fade, then hands it over. */
     private void swapBass(float t) {
+        if (!settings.bassSwap()) return;
         DjBridge.Tap main = DjBridge.mainTap(), deck = DjBridge.deckTap;
         if (main == null || deck == null || main.session == deck.session) return;
         if (bassOld == null) bassOld = BassSwap.open(deck.session);
@@ -467,7 +486,8 @@ final class DjEngine implements Runnable {
             // Size the fade to what is left of the old track now that the new one is loaded.
             long end = endMs > 0 ? endMs : Qobuz.duration(b);
             long left = end - Qobuz.position(b);
-            fadeFor = Math.max(1000, Math.min(left, fadeMs + LOAD_AHEAD_MS + phraseWait()));
+            fadeFor = Math.max(1000, Math.min(left, Math.min(fadeMs + LOAD_AHEAD_MS + phraseWait(),
+                    settings.fadeSeconds() * 1000L + LOAD_AHEAD_MS)));
             Log.i("QobuzDJ", "next track loaded in "
                     + (SystemClock.elapsedRealtime() - fadeStarted) + " ms, fade " + fadeFor + " ms");
         }
