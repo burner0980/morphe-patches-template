@@ -15,7 +15,7 @@ import android.util.Log;
  * current one while A jumps to the next track and fades in.
  */
 final class DjEngine implements Runnable {
-    private enum State { IDLE, SCOUT, TAIL, SCOUTED, SYNC, FADE, RECOVER, SKIP }
+    private enum State { IDLE, SCOUT, TAIL, SCOUTED, SYNC, SWAP, FADE, RECOVER, SKIP }
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Application app;
@@ -35,6 +35,9 @@ final class DjEngine implements Runnable {
     private long bestLead;
     private double currentPeriod, bestMiss;
     private float loud; // level of this song's loud parts
+    /** How early the next track starts loading, while the old one is still audible. */
+    private static final long LOAD_AHEAD_MS = 3000;
+    private long fadeFor; // actual length of the fade in progress
     private int errors, nextIndex = -1, expected = -1;
     private final DjSelector memory;
     private String naturalId;
@@ -64,7 +67,7 @@ final class DjEngine implements Runnable {
             reset();
             if (++errors >= 3) return; // give up and leave normal playback alone
         }
-        boolean busy = state == State.SYNC || state == State.FADE || state == State.RECOVER;
+        boolean busy = state == State.SYNC || state == State.SWAP || state == State.FADE || state == State.RECOVER;
         handler.postDelayed(this, busy ? 40 : 500);
     }
 
@@ -72,6 +75,7 @@ final class DjEngine implements Runnable {
         long now = SystemClock.elapsedRealtime();
         long dt = now - lastTick;
         lastTick = now;
+        if (state == State.SWAP) { swap(dt); return; }
         if (state == State.FADE) { fade(dt); return; }
         if (state == State.RECOVER) { recover(dt); return; }
 
@@ -117,11 +121,11 @@ final class DjEngine implements Runnable {
                 break;
             case TAIL:
                 Qobuz.setPlayWhenReady(b, true);
-                if (Qobuz.state(b) == 4 || remaining < 28_000) finishTail(duration);
+                if (Qobuz.state(b) == 4 || remaining < 32_000) finishTail(duration);
                 break;
             case SCOUTED:
                 if (!stillNext()) { reset(); currentId = id; break; }
-                if (remaining <= 22_000) arm(position, remaining);
+                if (remaining <= 28_000) arm(position, remaining);
                 break;
             case SYNC:
                 sync(position, remaining);
@@ -286,24 +290,46 @@ final class DjEngine implements Runnable {
         } else if (ready) {
             setB(1 - clamp(drift / 1000f, 0.05f));
         }
-        if (remaining > fadeMs + 500) return;
-        if (!ready || Math.abs(drift) > 120) {
-            if (remaining < 3000) state = State.SKIP; // could not line up: play through
+        if (remaining > fadeMs + LOAD_AHEAD_MS + 500) return;
+        // Once the fade is due, a small jump is better than losing the mix.
+        long allowed = remaining > fadeMs ? 60 : 300;
+        if (!ready || Math.abs(drift) > allowed) {
+            if (remaining < 3000) {
+                Log.i("QobuzDJ", "no mix: ready " + ready + ", drift " + drift + " ms");
+                state = State.SKIP; // could not line up: play through
+            }
             return;
         }
         boolean onBeat = outPeriod == 0 || untilBeat(position, outAnchor, outPeriod, 1) < 60;
-        if (!onBeat && remaining > fadeMs - outPeriod) return;
+        if (!onBeat && remaining > fadeMs + LOAD_AHEAD_MS - outPeriod) return;
+        Log.i("QobuzDJ", "handover: drift " + drift + " ms, " + remaining + " ms left");
 
         // Hand over: B carries the old track, A starts the new one.
         setB(1);
         volume = Qobuz.volume(a);
-        Qobuz.setVolume(b, volume);
-        Qobuz.setVolume(a, 0);
+        faded = 0;
+        state = State.SWAP;
+    }
+
+    /** Moves the old track from A to B over 160 ms, then starts loading the new one on A. */
+    private void swap(long dt) {
+        if (!Qobuz.playWhenReady(a) || !currentId.equals(Qobuz.id(Qobuz.currentItem(a)))) {
+            Qobuz.setVolume(a, volume);
+            String id = currentId;
+            reset();
+            currentId = id;
+            return;
+        }
+        faded += dt;
+        float t = Math.min(1f, faded / 160f);
+        Qobuz.setVolume(b, volume * t);
+        Qobuz.setVolume(a, volume * (1 - t));
+        if (t < 1) return;
         Qobuz.setSpeed(a, speed);
         Qobuz.seekTo(a, nextIndex, leadMs);
         memory.add(nextId);
-        fadeMs = Math.min(fadeMs, remaining);
         faded = 0;
+        fadeFor = 0;
         nudged = false;
         fadeStarted = SystemClock.elapsedRealtime();
         state = State.FADE;
@@ -319,9 +345,17 @@ final class DjEngine implements Runnable {
             if (SystemClock.elapsedRealtime() - fadeStarted > 15_000) reset();
             return; // B keeps playing while A buffers
         }
+        if (fadeFor == 0) {
+            // Size the fade to what is left of the old track now that the new one is loaded.
+            long end = endMs > 0 ? endMs : Qobuz.duration(b);
+            long left = end - Qobuz.position(b);
+            fadeFor = Math.max(1000, Math.min(left, fadeMs + LOAD_AHEAD_MS));
+            Log.i("QobuzDJ", "next track loaded in "
+                    + (SystemClock.elapsedRealtime() - fadeStarted) + " ms, fade " + fadeFor + " ms");
+        }
         if (outPeriod > 0) phaseLock();
         faded += dt;
-        double t = Math.min(1, faded / (double) fadeMs);
+        double t = Math.min(1, faded / (double) fadeFor);
         Qobuz.setVolume(a, (float) (volume * Math.sin(t * Math.PI / 2)));
         Qobuz.setVolume(b, (float) (volume * Math.cos(t * Math.PI / 2)));
         if (t >= 1) {
@@ -396,7 +430,7 @@ final class DjEngine implements Runnable {
     }
 
     private void reset() {
-        boolean touched = state == State.FADE || state == State.RECOVER;
+        boolean touched = state == State.SWAP || state == State.FADE || state == State.RECOVER;
         finish();
         try {
             if (touched) {
