@@ -43,6 +43,8 @@ final class DjEngine implements Runnable {
     private Object lastItem;
     private long lastPosition, lastDuration;
     private float gain = 1, nextGain = 1, outVolume = 1;
+    private BassSwap bassOld, bassNew;
+    private double outPhrase = -1; // media time of a beat that starts a phrase
     private int errors, nextIndex = -1, expected = -1;
     private final DjSelector memory;
     private String naturalId;
@@ -210,6 +212,7 @@ final class DjEngine implements Runnable {
         long played = tap.positionUs + (SystemClock.elapsedRealtime() - tap.positionAt) * 1000;
         loud = tap.beats.loudness(played);
         memory.learnLoudness(currentId, loud);
+        memory.learnKey(currentId, tap.beats.key(played - 55_000_000, played));
         BeatAnalyzer.Grid g = tap.beats.analyze(played - 30_000_000, played);
         if (g != null) {
             currentPeriod = g.periodUs;
@@ -270,6 +273,7 @@ final class DjEngine implements Runnable {
         if (tap != null && tap.beats.firstPts != Long.MIN_VALUE) {
             long first = tap.beats.firstPts;
             memory.learnLoudness(nextId, tap.beats.loudness(Long.MAX_VALUE));
+            memory.learnKey(nextId, tap.beats.key(first, first + 17_000_000));
             long silence = tap.beats.leadingSilenceUs();
             if (silence > 300_000) lead = silence / 1000 - 100;
             BeatAnalyzer.Grid g = tap.beats.analyze(first + 500_000, first + 16_000_000);
@@ -280,8 +284,10 @@ final class DjEngine implements Runnable {
         }
         double miss = grid == null || currentPeriod == 0 ? 1
                 : Math.abs(BeatAnalyzer.stretch(grid.periodUs, currentPeriod) - 1);
-        if (miss < bestMiss) {
-            bestMiss = miss;
+        // A clashing key counts against a track, but less than a tempo mismatch.
+        double rank = BeatAnalyzer.harmonic(memory.key(currentId), memory.key(nextId)) ? miss : miss + 0.04;
+        if (rank < bestMiss) {
+            bestMiss = rank;
             bestIndex = nextIndex;
             bestGrid = grid;
             bestLead = lead;
@@ -323,6 +329,7 @@ final class DjEngine implements Runnable {
 
     private void arm(long position, long remaining) {
         outPeriod = inPeriod = 0;
+        outPhrase = -1;
         speed = 1;
         fadeMs = 6000;
         DjBridge.Tap tap = DjBridge.mainTap();
@@ -338,6 +345,8 @@ final class DjEngine implements Runnable {
                     outPeriod = out.periodUs / 1000;
                     outAnchor = position + (out.anchorUs - played) / 1000.0;
                     inPeriod = in.periodUs / 1000;
+                    long phrase = tap.beats.phrase(out, played - 50_000_000, played);
+                    if (phrase != Long.MIN_VALUE) outPhrase = position + (phrase - played) / 1000.0;
                     fadeMs = Math.max(6000, Math.min(12_000, Math.round(16 * outPeriod)));
                 }
             }
@@ -345,6 +354,10 @@ final class DjEngine implements Runnable {
         float after = memory.loudness(nextId);
         if (outPeriod == 0 && loud > 0 && after > 0 && Math.abs(Math.log10(after / loud)) > 0.6) {
             fadeMs = 4000;
+        }
+        // Keys that clash should not overlap for long.
+        if (!BeatAnalyzer.harmonic(memory.key(currentId), memory.key(nextId))) {
+            fadeMs = Math.min(fadeMs, 6000);
         }
         Qobuz.seek(b, position + 150);
         Qobuz.setPlayWhenReady(b, true);
@@ -362,7 +375,7 @@ final class DjEngine implements Runnable {
         } else if (ready) {
             setB(1 - clamp(drift / 1000f, 0.05f));
         }
-        if (remaining > fadeMs + LOAD_AHEAD_MS + 500) return;
+        if (remaining > fadeMs + LOAD_AHEAD_MS + phraseWait() + 500) return;
         // Once the fade is due, a small jump is better than losing the mix.
         long allowed = remaining > fadeMs ? 60 : 300;
         if (!ready || Math.abs(drift) > allowed) {
@@ -373,7 +386,12 @@ final class DjEngine implements Runnable {
             return;
         }
         boolean onBeat = outPeriod == 0 || untilBeat(position, outAnchor, outPeriod, 1) < 60;
-        if (!onBeat && remaining > fadeMs + LOAD_AHEAD_MS - outPeriod) return;
+        if (phraseWait() > 0 && remaining > fadeMs) {
+            // Wait for the start of a phrase while there is time.
+            if (untilBeat(position, outPhrase, 16 * outPeriod, 1) >= 60) return;
+        } else if (!onBeat && remaining > fadeMs + LOAD_AHEAD_MS - outPeriod) {
+            return;
+        }
         Log.i("QobuzDJ", "handover: drift " + drift + " ms, " + remaining + " ms left");
 
         // Hand over: B carries the old track, A starts the new one.
@@ -414,6 +432,27 @@ final class DjEngine implements Runnable {
         state = State.FADE;
     }
 
+    private long phraseWait() {
+        return outPhrase < 0 || outPeriod <= 0 ? 0 : Math.min(8000, Math.round(16 * outPeriod));
+    }
+
+    /** Old track keeps the bass for the first 40% of the fade, then hands it over. */
+    private void swapBass(float t) {
+        DjBridge.Tap main = DjBridge.mainTap(), deck = DjBridge.deckTap;
+        if (main == null || deck == null || main.session == deck.session) return;
+        if (bassOld == null) bassOld = BassSwap.open(deck.session);
+        if (bassNew == null) bassNew = BassSwap.open(main.session);
+        float over = Math.max(0, Math.min(1, (t - 0.4f) / 0.2f));
+        if (bassOld != null) bassOld.cut(over);
+        if (bassNew != null) bassNew.cut(1 - over);
+    }
+
+    private void closeBass() {
+        if (bassOld != null) bassOld.close();
+        if (bassNew != null) bassNew.close();
+        bassOld = bassNew = null;
+    }
+
     private void fade(long dt) {
         boolean play = Qobuz.playWhenReady(a);
         Qobuz.setPlayWhenReady(b, play);
@@ -428,13 +467,14 @@ final class DjEngine implements Runnable {
             // Size the fade to what is left of the old track now that the new one is loaded.
             long end = endMs > 0 ? endMs : Qobuz.duration(b);
             long left = end - Qobuz.position(b);
-            fadeFor = Math.max(1000, Math.min(left, fadeMs + LOAD_AHEAD_MS));
+            fadeFor = Math.max(1000, Math.min(left, fadeMs + LOAD_AHEAD_MS + phraseWait()));
             Log.i("QobuzDJ", "next track loaded in "
                     + (SystemClock.elapsedRealtime() - fadeStarted) + " ms, fade " + fadeFor + " ms");
         }
         if (outPeriod > 0) phaseLock();
         faded += dt;
         double t = Math.min(1, faded / (double) fadeFor);
+        swapBass((float) t);
         Qobuz.setVolume(a, (float) (volume * Math.sin(t * Math.PI / 2)));
         Qobuz.setVolume(b, (float) (outVolume * Math.cos(t * Math.PI / 2)));
         if (t >= 1) {
@@ -495,6 +535,7 @@ final class DjEngine implements Runnable {
     }
 
     private void releaseDeck() {
+        closeBass();
         Object deck = b;
         b = null;
         bSpeed = 1;

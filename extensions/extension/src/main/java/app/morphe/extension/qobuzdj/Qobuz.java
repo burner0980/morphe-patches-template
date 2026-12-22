@@ -124,6 +124,8 @@ final class Qobuz {
         return title == null ? null : title.toString();
     }
 
+    static int sessionId(Object sink) { return (Integer) field(sink, "U"); }
+
     /** {sampleRate, channels, pcmEncoding}, or null if the sink is not receiving PCM. */
     static int[] format(Object sink) {
         Object config = field(sink, "q");

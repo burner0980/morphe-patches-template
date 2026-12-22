@@ -16,6 +16,7 @@ public final class DjBridge {
     static final class Tap {
         final BeatAnalyzer beats = new BeatAnalyzer();
         boolean deck;
+        volatile int session;
         volatile long fedAt, positionUs = Long.MIN_VALUE, positionAt;
     }
 
@@ -74,6 +75,7 @@ public final class DjBridge {
             if (tap == null) return;
             long now = SystemClock.elapsedRealtime();
             tap.fedAt = now;
+            tap.session = Qobuz.sessionId(sink);
             if (now - tap.positionAt > 100) {
                 long position = Qobuz.sinkPositionUs(sink);
                 if (position != Long.MIN_VALUE) {

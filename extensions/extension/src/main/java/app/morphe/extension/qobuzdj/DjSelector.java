@@ -94,6 +94,12 @@ final class DjSelector {
         if (value > 0) store.edit().putFloat("l:" + id, value).apply();
     }
 
+    /** Musical key as BeatAnalyzer numbers it, or -1. */
+    int key(String id) { return (int) store.getFloat("k:" + id, 0) - 1; }
+    void learnKey(String id, int key) {
+        if (key >= 0) store.edit().putFloat("k:" + id, key + 1).apply();
+    }
+
     /** Volume that brings a loud track down to a common level. Quiet ones are not boosted. */
     float gain(String id) {
         float loud = loudness(id);
@@ -186,6 +192,8 @@ final class DjSelector {
         if (period > 0 && outPeriod > 0) {
             score += Math.abs(BeatAnalyzer.stretch(period, outPeriod) - 1) <= 0.08 ? 3 : -1;
         }
+        int key = key(id), keyNow = key(Qobuz.id(now));
+        if (key >= 0 && keyNow >= 0) score += BeatAnalyzer.harmonic(keyNow, key) ? 1.5 : -1;
         // Energy as a stand-in for mood: prefer a similar loudness.
         float loud = loudness(id), before = loudness(Qobuz.id(now));
         if (loud > 0 && before > 0) score -= Math.min(2, Math.abs(Math.log10(loud / before)) * 2);

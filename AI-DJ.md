@@ -22,6 +22,9 @@ Morphe re-signs the app, so uninstall the store version first (downloads are los
 - Crossfades, beat matched when tempos are within 8%. Trims silence and reverb tails.
 - Turns loud tracks down to a common level (never boosts). This is not bit perfect.
 - Keeps an album running when shuffle is off.
+- Swaps the bass partway through each fade, using Android's equalizer.
+- Prefers harmonically compatible keys, and shortens fades when keys clash.
+- Starts beat-matched fades on a 16-beat phrase when one can be found.
 
 ## Not included
 Era matching (queue items carry no release year), true mood or song-section detection,
