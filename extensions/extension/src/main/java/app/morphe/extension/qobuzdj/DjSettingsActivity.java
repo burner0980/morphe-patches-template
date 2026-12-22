@@ -31,6 +31,7 @@ public final class DjSettingsActivity extends Activity {
         toggle("bassSwap", true, "Bass swap", null);
         toggle("levelling", true, "Volume levelling", "Turns loud tracks down.");
         toggle("trim", true, "Trim silence and reverb tails", null);
+        toggle("usb", true, "Mix on USB DACs", "Turn off if your DAC clicks or drops out.");
         toggle("pure", false, "Pure mode", "No tempo, bass or volume changes.");
         fadeSlider();
 

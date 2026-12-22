@@ -82,10 +82,24 @@ public final class AutoLyrics {
         Object lyricsModel = lyrics.get();
         if (lyricsModel == null) return;
         Object shown = value(field(lyricsModel, "D0"));
-        if (shown != null && shown.getClass().getName().equals("ex9")) { // Unavailable
+        if (shown != null && hasNoWords(shown)) {
             select(model, tabs, artwork);
             opened = false;
         }
+    }
+
+    /**
+     * A failed request shows as "unavailable" (ex9). A track without lyrics instead
+     * shows as loaded (bx9) holding the empty result rw9, or an empty list of lines.
+     */
+    private static boolean hasNoWords(Object shown) throws ReflectiveOperationException {
+        String type = shown.getClass().getName();
+        if (type.equals("ex9")) return true;
+        if (!type.equals("bx9")) return false; // still loading
+        Object words = field(shown, "a");
+        if (words == null || words.getClass().getName().equals("rw9")) return true;
+        Object lines = field(words, "a");
+        return lines instanceof java.util.List && ((java.util.List<?>) lines).isEmpty();
     }
 
     /** The same check Qobuz makes before it opens the lyrics tab. */

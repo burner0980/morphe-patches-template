@@ -185,7 +185,7 @@ final class DjEngine implements Runnable {
     }
 
     private void scout() {
-        if (Qobuz.repeatMode(a) == 1 || usbOutput() || memory.albumMode(a)) { state = State.SKIP; return; }
+        if (Qobuz.repeatMode(a) == 1 || (!settings.usb() && usbOutput()) || memory.albumMode(a)) { state = State.SKIP; return; }
         askForMore();
         analyseCurrent();
         int natural = Qobuz.naturalNext(a);
@@ -543,7 +543,7 @@ final class DjEngine implements Runnable {
         bSpeed = value;
     }
 
-    /** USB DACs may be opened exclusively, so a second deck is not safe there. */
+    /** Qobuz plays to USB DACs through AudioTrack, so mixing works unless switched off. */
     private boolean usbOutput() {
         AudioManager audio = (AudioManager) app.getSystemService(Context.AUDIO_SERVICE);
         for (AudioDeviceInfo d : audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
