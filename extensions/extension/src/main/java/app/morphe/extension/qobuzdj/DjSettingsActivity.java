@@ -25,6 +25,7 @@ public final class DjSettingsActivity extends Activity {
 
         toggle("enabled", true, "Auto DJ", "Off leaves Qobuz playing as normal.");
         toggle("reorder", true, "Let the DJ choose the order", "Off mixes your queue as it is.");
+        toggle("era", true, "Era matching", "Prefers releases from around the same years.");
         toggle("autoplay", true, "Turn on autoplay when the queue runs low", null);
         toggle("beatMatch", true, "Beat matching", "Nudges tempo by up to 8%.");
         toggle("bassSwap", true, "Bass swap", null);

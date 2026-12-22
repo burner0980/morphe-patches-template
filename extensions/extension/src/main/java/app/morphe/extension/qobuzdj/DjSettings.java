@@ -17,6 +17,7 @@ final class DjSettings {
     boolean beatMatch() { return !pure() && p.getBoolean("beatMatch", true); }
     boolean bassSwap() { return !pure() && p.getBoolean("bassSwap", true); }
     boolean levelling() { return !pure() && p.getBoolean("levelling", true); }
+    boolean era() { return p.getBoolean("era", true); }
     boolean trim() { return p.getBoolean("trim", true); }
     int fadeSeconds() { return p.getInt("fadeSeconds", 12); }
 }

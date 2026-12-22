@@ -46,7 +46,7 @@ public final class AutoLyrics {
 
     private static void step() throws ReflectiveOperationException {
         Object model = screen.get();
-        if (model == null || !(Boolean) field(model, "R0")) { // player not expanded
+        if (model == null || !(Boolean) field(model, "U0")) { // player not expanded
             handled = null;
             return;
         }
@@ -61,7 +61,8 @@ public final class AutoLyrics {
         if (!id.equals(handled)) {
             handled = id;
             checks = 0;
-            if (!(Boolean) field(state, "e")) return; // account has no lyrics
+            if (!hasLyricsAccess(model)) return; // Qobuz would show an upgrade offer instead
+            Log.i("QobuzLyrics", "new track, tab " + tab);
             // Leave Queue, Credits and Explore alone if the user is reading them.
             if (tab == artwork) {
                 select(model, tabs, words);
@@ -85,6 +86,12 @@ public final class AutoLyrics {
             select(model, tabs, artwork);
             opened = false;
         }
+    }
+
+    /** The same check Qobuz makes before it opens the lyrics tab. */
+    private static boolean hasLyricsAccess(Object model) throws ReflectiveOperationException {
+        Object allowed = call(field(field(field(model, "F0"), "d"), "u"), "d");
+        return Boolean.TRUE.equals(allowed);
     }
 
     private static void select(Object model, Class<?> tabs, Object tab) throws ReflectiveOperationException {

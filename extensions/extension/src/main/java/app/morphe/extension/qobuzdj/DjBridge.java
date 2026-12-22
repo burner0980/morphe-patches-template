@@ -62,6 +62,16 @@ public final class DjBridge {
         }
     }
 
+    /** Qobuz is turning a queue item into player metadata. */
+    public static void onQueueItem(Object item) {
+        try {
+            // a = queue id (the player's media id), w = release date
+            Years.note((String) Qobuz.field(item, "a"), (String) Qobuz.field(item, "w"));
+        } catch (Throwable t) {
+            Log.w("QobuzDJ", "no release date", t);
+        }
+    }
+
     public static void onSink(Object sink) {
         Tap tap = new Tap();
         tap.deck = buildingDeck;

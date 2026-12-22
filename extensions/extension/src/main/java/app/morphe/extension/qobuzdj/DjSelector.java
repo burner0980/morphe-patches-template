@@ -23,7 +23,10 @@ final class DjSelector {
     private final Random random = new Random();
     private int pinCount, pinSizeBefore;
 
+    private final DjSettings settings;
+
     DjSelector(Application app) {
+        settings = new DjSettings(app);
         store = app.getSharedPreferences("qobuz_ai_dj", Context.MODE_PRIVATE);
         load(played, "played");
         load(pinned, "pinned");
@@ -194,6 +197,7 @@ final class DjSelector {
         }
         int key = key(id), keyNow = key(Qobuz.id(now));
         if (key >= 0 && keyNow >= 0) score += BeatAnalyzer.harmonic(keyNow, key) ? 1.5 : -1;
+        if (settings.era()) score += Years.score(Years.of(Qobuz.id(now)), Years.of(id));
         // Energy as a stand-in for mood: prefer a similar loudness.
         float loud = loudness(id), before = loudness(Qobuz.id(now));
         if (loud > 0 && before > 0) score -= Math.min(2, Math.abs(Math.log10(loud / before)) * 2);
