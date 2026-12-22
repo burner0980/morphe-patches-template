@@ -28,6 +28,9 @@ private object PlayerFactory : Fingerprint(
 /** Qobuz's local player wrapper. p1 is the ExoPlayer that the user hears. */
 private object LocalPlayerInit : Fingerprint(definingClass = "Ljo9;", name = "<init>")
 
+/** Qobuz's MediaQueueController, which owns the autoplay switch. */
+private object QueueControllerInit : Fingerprint(definingClass = "Lwqa;", name = "<init>")
+
 /** Media3 DefaultAudioSink constructor. */
 private object SinkInit : Fingerprint(definingClass = "Llr4;", name = "<init>")
 
@@ -40,7 +43,7 @@ private object HandleBuffer : Fingerprint(
 @Suppress("unused")
 val aiDjPatch = bytecodePatch(
     name = "AI DJ",
-    description = "Beat matches and crossfades from one track into the next.",
+    description = "Picks the next track, beat matches it and crossfades into it.",
 ) {
     compatibleWith(QOBUZ)
     extendWith("extensions/extension.mpe")
@@ -64,6 +67,7 @@ val aiDjPatch = bytecodePatch(
         }
         afterSuper(LocalPlayerInit, "p1", "onPlayer")
         afterSuper(SinkInit, "p0", "onSink")
+        afterSuper(QueueControllerInit, "p0", "onQueueController")
 
         HandleBuffer.method.addInstructions(
             0,

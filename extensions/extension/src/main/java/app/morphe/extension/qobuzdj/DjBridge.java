@@ -41,6 +41,10 @@ public final class DjBridge {
         }
     }
 
+    public static void onQueueController(Object controller) {
+        DjEngine.queueController = controller;
+    }
+
     public static void onSink(Object sink) {
         Tap tap = new Tap();
         tap.deck = buildingDeck;

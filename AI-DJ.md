@@ -14,15 +14,15 @@ tempo and beat detection; nothing is sent to a model or server.
 Morphe re-signs the app, so uninstall the store version first (downloads are lost).
 
 ## Behaviour
-- About 110 s before the end, a silent second player listens to the start of the next
-  track, then to the last 30 s of the current one.
-- Silence (below about -50 dBFS) at the end of one track and start of the next is skipped.
-- With shuffle on, tracks already heard are passed over until the queue has had a turn.
-- Tempos within 8% (including half/double time): beat-aligned fade of 16 beats (6-12 s),
-  then the new track eases back to its own tempo.
-- Otherwise: a plain 6 s equal-power crossfade.
-- Left alone: same-album playback with shuffle off, repeat-one, tracks under 90 s,
-  USB DACs, casting.
+- The DJ picks the next track from the queue: unheard first, then closest tempo. It
+  auditions up to three silently and mixes the best one.
+- When three or fewer unheard tracks remain, it switches Qobuz autoplay on.
+- A playlist starts over only after all of it has played. Autoplay extras do not repeat.
+- Quiet reverb tails (26 dB under the song's loud parts) and silence are cut.
+- Beat-aligned fade when tempos are within 8%, otherwise a 6 s crossfade.
+- Left alone: one-album queues with shuffle off, repeat-one, tracks under 90 s, USB DACs,
+  casting.
+- The DJ overrides "play next" choices, and Qobuz's "up next" list will not match.
 
 ## Status and limits
 - Not built with Gradle and not run on a device. The Java compiles against stub

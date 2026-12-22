@@ -8,6 +8,7 @@ public final class BeatAnalyzer {
     private static final int SIZE = 6000; // 60 s
     private final float[] onset = new float[SIZE];
     private final long[] time = new long[SIZE];
+    private final float[] level = new float[SIZE]; // mean square per hop
     private int count;
     private int inHop;
     private double low, full, bass, lastFull, lastBass;
@@ -60,6 +61,7 @@ public final class BeatAnalyzer {
                 int k = count % SIZE;
                 onset[k] = (float) (Math.max(0, f - lastFull) + Math.max(0, l - lastBass));
                 time[k] = pts + (i + 1 - hop / 2) * 1_000_000L / rate;
+                level[k] = (float) (full / inHop);
                 count++;
                 if (full / inHop > AUDIBLE) {
                     if (firstSoundUs == Long.MIN_VALUE) firstSoundUs = time[k];
@@ -68,6 +70,40 @@ public final class BeatAnalyzer {
                 lastFull = f; lastBass = l; full = bass = 0; inHop = 0;
             }
         }
+    }
+
+    /** Level of the loud parts (90th percentile) up to the given time, 0 if unknown. */
+    public synchronized float loudness(long toPts) {
+        float[] values = new float[SIZE];
+        int n = 0;
+        for (int i = Math.max(0, count - SIZE); i < count; i++) {
+            if (time[i % SIZE] <= toPts) values[n++] = level[i % SIZE];
+        }
+        if (n < 500) return 0;
+        java.util.Arrays.sort(values, 0, n);
+        return values[n * 9 / 10];
+    }
+
+    /**
+     * Like lastSoundOffsetUs, but a reverb tail 26 dB under the song's loud parts
+     * counts as silence.
+     */
+    public synchronized long lastBodyOffsetUs(float loud) {
+        double floor = Math.max(AUDIBLE, loud * 0.0025);
+        for (int i = count - 1; i >= Math.max(0, count - SIZE); i--) {
+            if (level[i % SIZE] > floor) return time[i % SIZE] - firstPts;
+        }
+        return -1;
+    }
+
+    /** Speed for a track of period in to match period out, allowing half and double time. */
+    public static double stretch(double in, double out) {
+        double chosen = 0;
+        for (double multiple : new double[]{0.5, 1, 2}) {
+            double s = in * multiple / out;
+            if (chosen == 0 || Math.abs(s - 1) < Math.abs(chosen - 1)) chosen = s;
+        }
+        return chosen;
     }
 
     public synchronized void reset() {
