@@ -31,6 +31,14 @@ private object LocalPlayerInit : Fingerprint(definingClass = "Ljo9;", name = "<i
 /** Qobuz's MediaQueueController, which owns the autoplay switch. */
 private object QueueControllerInit : Fingerprint(definingClass = "Lwqa;", name = "<init>")
 
+private object PlayNext : Fingerprint(
+    definingClass = "Lwqa;", name = "p", returnType = "V", parameters = listOf("Ljava/util/List;"),
+)
+
+private object QueueMove : Fingerprint(
+    definingClass = "Lwqa;", name = "w", returnType = "V", parameters = listOf("I", "I"),
+)
+
 /** Media3 DefaultAudioSink constructor. */
 private object SinkInit : Fingerprint(definingClass = "Llr4;", name = "<init>")
 
@@ -68,6 +76,13 @@ val aiDjPatch = bytecodePatch(
         afterSuper(LocalPlayerInit, "p1", "onPlayer")
         afterSuper(SinkInit, "p0", "onSink")
         afterSuper(QueueControllerInit, "p0", "onQueueController")
+
+        PlayNext.method.addInstructions(
+            0, "invoke-static/range { p1 .. p1 }, $BRIDGE->onPlayNext(Ljava/util/List;)V",
+        )
+        QueueMove.method.addInstructions(
+            0, "invoke-static/range { p1 .. p2 }, $BRIDGE->onQueueMove(II)V",
+        )
 
         HandleBuffer.method.addInstructions(
             0,

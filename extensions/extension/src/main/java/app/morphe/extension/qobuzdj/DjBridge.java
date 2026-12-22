@@ -45,6 +45,22 @@ public final class DjBridge {
         DjEngine.queueController = controller;
     }
 
+    public static void onPlayNext(java.util.List<?> items) {
+        try {
+            DjEngine.userPlayNext(items.size());
+        } catch (Throwable t) {
+            Log.w("QobuzDJ", "pin failed", t);
+        }
+    }
+
+    public static void onQueueMove(int from, int to) {
+        try {
+            DjEngine.userMoved(from);
+        } catch (Throwable t) {
+            Log.w("QobuzDJ", "pin failed", t);
+        }
+    }
+
     public static void onSink(Object sink) {
         Tap tap = new Tap();
         tap.deck = buildingDeck;

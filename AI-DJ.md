@@ -14,15 +14,18 @@ tempo and beat detection; nothing is sent to a model or server.
 Morphe re-signs the app, so uninstall the store version first (downloads are lost).
 
 ## Behaviour
-- The DJ picks the next track from the queue: unheard first, then closest tempo. It
-  auditions up to three silently and mixes the best one.
-- When three or fewer unheard tracks remain, it switches Qobuz autoplay on.
-- A playlist starts over only after all of it has played. Autoplay extras do not repeat.
-- Quiet reverb tails (26 dB under the song's loud parts) and silence are cut.
-- Beat-aligned fade when tempos are within 8%, otherwise a 6 s crossfade.
-- Left alone: one-album queues with shuffle off, repeat-one, tracks under 90 s, USB DACs,
-  casting.
-- The DJ overrides "play next" choices, and Qobuz's "up next" list will not match.
+- Picks the next track and moves it to the top of Qobuz's queue.
+- "Play next" and tracks you drag stay where you put them. Tracks you add outrank
+  autoplay's suggestions.
+- Scores: tempo, loudness (as a stand-in for mood), genre, recent artists, your skips.
+- Turns Qobuz autoplay on when three or fewer unheard tracks remain.
+- Crossfades, beat matched when tempos are within 8%. Trims silence and reverb tails.
+- Turns loud tracks down to a common level (never boosts). This is not bit perfect.
+- Keeps an album running when shuffle is off.
+
+## Not included
+Era matching (queue items carry no release year), true mood or song-section detection,
+and searching the catalogue. Recommendations come from Qobuz autoplay.
 
 ## Status and limits
 - Not built with Gradle and not run on a device. The Java compiles against stub
