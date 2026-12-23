@@ -115,6 +115,8 @@ final class Qobuz {
         return metadata == null ? "nothing" : "'" + field(metadata, "a") + "' / " + field(metadata, "b");
     }
 
+    static int sessionId(Object sink) { return (Integer) field(sink, "U"); }
+
     static int[] format(Object sink) {
         Object config = field(sink, "q");
         if (config == null) config = field(sink, "p");

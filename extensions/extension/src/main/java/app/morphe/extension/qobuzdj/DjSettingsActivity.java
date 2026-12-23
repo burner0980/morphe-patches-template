@@ -28,6 +28,8 @@ public final class DjSettingsActivity extends Activity {
 
         toggle("crossfade", "Crossfade");
         toggle("beatMatch", "Beat matching");
+        barsButton();
+        toggle("bassSwap", "Bass swap");
         toggle("trim", "Trim silence and reverb tails");
         toggle("noRepeats", "Skip songs already played this session");
         fadeSlider();
@@ -71,16 +73,32 @@ public final class DjSettingsActivity extends Activity {
         list.addView(b);
     }
 
+    /** Cycles 16 bars, 32 bars, off. */
+    private void barsButton() {
+        Button b = new Button(this);
+        b.setText(barsLabel(prefs.getInt("bars", 16)));
+        b.setOnClickListener(v -> {
+            int now = prefs.getInt("bars", 16), next = now == 16 ? 32 : now == 32 ? 0 : 16;
+            prefs.edit().putInt("bars", next).apply();
+            b.setText(barsLabel(next));
+        });
+        list.addView(b);
+    }
+
+    private static String barsLabel(int bars) {
+        return "Beat-matched blend: " + (bars == 0 ? "off (use seconds)" : bars + " bars");
+    }
+
     private void fadeSlider() {
         final TextView label = new TextView(this);
         SeekBar bar = new SeekBar(this);
         bar.setMax(10);
         int now = prefs.getInt("fadeSeconds", 8);
         bar.setProgress(now - 2);
-        label.setText("Crossfade length: " + now + " s");
+        label.setText("Crossfade without bars: " + now + " s");
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar b, int value, boolean fromUser) {
-                label.setText("Crossfade length: " + (value + 2) + " s");
+                label.setText("Crossfade without bars: " + (value + 2) + " s");
                 prefs.edit().putInt("fadeSeconds", value + 2).apply();
             }
             @Override public void onStartTrackingTouch(SeekBar b) {}

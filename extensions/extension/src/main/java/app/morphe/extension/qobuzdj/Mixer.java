@@ -25,6 +25,9 @@ final class Mixer implements Runnable {
     private long endMs, leadMs, tailFrom, fadeMs, fadeFor, faded, lastTick, fadeStarted;
     private boolean nudged, stopped;
     private int errors, skips;
+    private BassSwap bassOld, bassNew;
+    private float speedA = 1; // last tempo sent to the main player
+    private long nextLength;  // of the upcoming song, 0 if unknown
 
     Mixer(Application app, Object factory, Object player) {
         this.settings = new DjSettings(app);
@@ -79,14 +82,14 @@ final class Mixer implements Runnable {
         if (playing && position > 10_000) history.add(Qobuz.track(item));
         if (!settings.crossfade() || duration < 90_000) { reset(); currentId = id; return; }
         long remaining = (endMs > 0 ? endMs : duration) - position;
-        if (state != State.IDLE && duration - position > 130_000) { reset(); currentId = id; return; }
+        if (state != State.IDLE && duration - position > startAt(duration) + 40_000) { reset(); currentId = id; return; }
         if (!playing) {
             if (b != null) Qobuz.setPlayWhenReady(b, false);
             return;
         }
         switch (state) {
             case IDLE:
-                if (remaining <= 110_000 && remaining > 45_000) head();
+                if (remaining <= startAt(duration) && remaining > 45_000) head();
                 break;
             case HEAD:
                 Qobuz.setPlayWhenReady(b, true);
@@ -97,7 +100,7 @@ final class Mixer implements Runnable {
                 if (Qobuz.state(b) == 4 || remaining < 30_000) ready(duration);
                 break;
             case READY:
-                if (remaining <= 27_000) arm(position);
+                if (remaining <= longestBlend(duration) + 15_000) arm(position);
                 break;
             case SYNC:
                 sync(position, remaining);
@@ -105,6 +108,31 @@ final class Mixer implements Runnable {
             default:
                 break;
         }
+    }
+
+    /** The longest blend the settings could ask for: bars at 80 bpm, a third of the song. */
+    private long longestBlend(long duration) {
+        long seconds = settings.fadeSeconds() * 1000L;
+        if (!settings.beatMatch() || settings.bars() == 0) return seconds;
+        return Math.max(seconds, Math.min(settings.bars() * 3500L, duration / 3));
+    }
+
+    /** How long before the end to start checking the next song. */
+    private long startAt(long duration) { return longestBlend(duration) + 75_000; }
+
+    /** Blend length for a matched pair, halving the bar count until both songs have room. */
+    private long matchedLength(long outgoingMs) {
+        long seconds = settings.fadeSeconds() * 1000L;
+        if (settings.bars() == 0) return seconds;
+        long shorter = nextLength > 0 ? Math.min(outgoingMs, nextLength) : outgoingMs;
+        for (int bars = settings.bars(); bars >= 4; bars /= 2) {
+            long length = Math.round(bars * 4 * outPeriod);
+            if (length <= shorter / 3) {
+                DjLog.i("blend: " + bars + " bars, " + length / 1000 + " s");
+                return length;
+            }
+        }
+        return seconds;
     }
 
     /** A new song started. If it came up by itself and was already played, move on. */
@@ -153,6 +181,8 @@ final class Mixer implements Runnable {
 
     private void tail() {
         DjBridge.Tap tap = DjBridge.deckTap;
+        long length = Qobuz.duration(b);
+        nextLength = length > 0 ? length : 0;
         in = null;
         leadMs = 0;
         if (tap != null && tap.beats.firstPts != Long.MIN_VALUE) {
@@ -192,6 +222,7 @@ final class Mixer implements Runnable {
         speed = 1;
         fadeMs = settings.fadeSeconds() * 1000L;
         String why = match(position);
+        if (why == null) fadeMs = matchedLength(Qobuz.duration(a));
         DjLog.i(why == null ? "beat matched, speed " + speed : "plain fade: " + why);
         Qobuz.seek(b, position + 150);
         Qobuz.setPlayWhenReady(b, true);
@@ -263,6 +294,7 @@ final class Mixer implements Runnable {
         Qobuz.setVolume(a, volume * (1 - t));
         if (t < 1) return;
         Qobuz.setSpeed(a, speed);
+        speedA = speed;
         Qobuz.next(a);
         DjBridge.automaticAt = -10_000; // already checked against history in head()
         if (leadMs > 0) Qobuz.seek(a, leadMs);
@@ -295,11 +327,24 @@ final class Mixer implements Runnable {
         double t = Math.min(1, faded / (double) fadeFor);
         Qobuz.setVolume(a, (float) (volume * Math.sin(t * Math.PI / 2)));
         Qobuz.setVolume(b, (float) (volume * Math.cos(t * Math.PI / 2)));
+        swapBass((float) t);
         if (t >= 1) {
             releaseDeck();
             faded = 0;
             state = State.RECOVER;
         }
+    }
+
+    /** The old song keeps the bass until near the middle, then hands it over. */
+    private void swapBass(float t) {
+        if (!settings.bassSwap()) return;
+        DjBridge.Tap main = DjBridge.mainTap(), deck = DjBridge.deckTap;
+        if (main == null || deck == null || main.session == deck.session) return;
+        if (bassOld == null) bassOld = BassSwap.open(deck.session);
+        if (bassNew == null) bassNew = BassSwap.open(main.session);
+        float over = Math.max(0, Math.min(1, (t - 0.45f) / 0.1f));
+        if (bassOld != null) bassOld.cut(over);
+        if (bassNew != null) bassNew.cut(1 - over);
     }
 
     private void phaseLock() {
@@ -313,7 +358,11 @@ final class Mixer implements Runnable {
             Qobuz.seek(a, Math.max(0, posA + Math.round(error * speed)));
             return;
         }
-        Qobuz.setSpeed(a, speed * (1 + clamp((float) (error / 2000), 0.02f)));
+        float wanted = speed * (1 + clamp((float) (error / 2000), 0.02f));
+        if (Math.abs(wanted - speedA) >= 0.003f) { // retuning every tick can be audible
+            speedA = wanted;
+            Qobuz.setSpeed(a, wanted);
+        }
     }
 
     private void recover(long dt) {
@@ -338,6 +387,9 @@ final class Mixer implements Runnable {
     }
 
     private void releaseDeck() {
+        if (bassOld != null) bassOld.close();
+        if (bassNew != null) bassNew.close();
+        bassOld = bassNew = null;
         Object deck = b;
         b = null;
         bSpeed = 1;
