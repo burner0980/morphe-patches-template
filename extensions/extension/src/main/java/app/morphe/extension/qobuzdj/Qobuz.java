@@ -43,7 +43,14 @@ final class Qobuz {
     static float volume(Object p) { return (Float) call(p, "B"); }
     static void setVolume(Object p, float v) { call(p, "h", new Class<?>[]{float.class}, v); }
     static void seek(Object p, long ms) { call(p, "O", new Class<?>[]{long.class}, ms); }
-    static void next(Object p) { call(p, "b0"); }
+    static void next(Object p) {
+        DjBridge.djChangingTrack = true;
+        try {
+            call(p, "b0");
+        } finally {
+            DjBridge.djChangingTrack = false;
+        }
+    }
     static void prepare(Object p) { call(p, "g"); }
     static void release(Object p) { call(p, "b"); }
     static boolean shuffle(Object p) { return (Boolean) call(p, "y0"); }
@@ -70,7 +77,12 @@ final class Qobuz {
     static int repeatMode(Object p) { return (Integer) call(p, "k"); }   // 1 = one, 2 = all
     static int index(Object p) { return (Integer) call(p, "j0"); }
     static void seekTo(Object p, int index, long ms) {
-        call(p, "p", new Class<?>[]{int.class, long.class}, index, ms);
+        DjBridge.djChangingTrack = true;
+        try {
+            call(p, "p", new Class<?>[]{int.class, long.class}, index, ms);
+        } finally {
+            DjBridge.djChangingTrack = false;
+        }
     }
     static int count(Object p) { return (Integer) call(call(p, "s0"), "o"); }
 

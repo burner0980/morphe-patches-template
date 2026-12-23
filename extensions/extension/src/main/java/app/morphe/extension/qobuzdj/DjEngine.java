@@ -37,7 +37,6 @@ final class DjEngine implements Runnable {
     /** How early the next track starts loading, while the old one is still audible. */
     private static final long LOAD_AHEAD_MS = 3000;
     private long fadeFor; // actual length of the fade in progress
-    static boolean moving; // true while the DJ itself is reordering
     private static DjEngine active;
     private Object lastItem;
     private long lastPosition, lastDuration;
@@ -73,8 +72,8 @@ final class DjEngine implements Runnable {
 
     /** The user dragged a track to a new place. */
     static void userMoved(int from) {
-        if (!moving) DjLog.i("track moved by the app or you, from " + from + ": pinning it");
-        if (!moving && active != null) active.memory.pin(Qobuz.id(Qobuz.itemAt(active.a, from)));
+        DjLog.i("track moved by the app or you, from " + from + ": pinning it");
+        if (active != null) active.memory.pin(Qobuz.id(Qobuz.itemAt(active.a, from)));
     }
 
     void stop() {
@@ -284,7 +283,8 @@ final class DjEngine implements Runnable {
     private void askForMore() {
         Object controller = queueController;
         int size = Qobuz.count(a);
-        if (!settings.autoplay() || controller == null || size == askedAtSize || memory.freshCount(a) > 3) return;
+        if (!settings.autoplay() || controller == null || size == askedAtSize
+                || memory.freshCount(a) > 3) return;
         askedAtSize = size;
         Qobuz.call(controller, "C", new Class<?>[]{boolean.class}, true);
     }
@@ -337,25 +337,6 @@ final class DjEngine implements Runnable {
         return false;
     }
 
-    /** Puts the choice next in Qobuz's queue, so "up next" is right and it preloads. */
-    private void queueNext() {
-        Object controller = queueController;
-        int current = Qobuz.index(a);
-        int target = nextIndex < current ? current : current + 1;
-        if (controller == null || nextIndex == target) {
-            DjLog.i(controller == null ? "cannot move: no queue controller" : "already next, nothing to move");
-            return;
-        }
-        DjLog.i("moving #" + (nextIndex + 1) + " to #" + (target + 1));
-        moving = true;
-        try {
-            Qobuz.move(controller, nextIndex, target);
-            nextIndex = target;
-        } finally {
-            moving = false;
-        }
-    }
-
     private void finishScout(long remaining) {
         DjBridge.Tap tap = DjBridge.deckTap;
         BeatAnalyzer.Grid grid = null;
@@ -394,7 +375,6 @@ final class DjEngine implements Runnable {
         leadMs = bestLead;
         nextGain = gainFor(nextId);
         DjLog.i("picked " + Qobuz.name(nextItem) + (in == null ? ", no tempo found" : ", bpm " + Math.round(in.bpm())));
-        queueNext();
 
         Qobuz.setPlayWhenReady(b, false);
         Qobuz.setItem(b, Qobuz.currentItem(a));

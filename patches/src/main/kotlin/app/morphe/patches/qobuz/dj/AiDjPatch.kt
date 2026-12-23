@@ -46,6 +46,11 @@ private object QueueItemMetadata : Fingerprint(
     definingClass = "Lj9i;", name = "X", returnType = "Loma;",
 )
 
+/** Qobuz's player listener: onMediaItemTransition(reason, item). */
+private object TrackTransition : Fingerprint(
+    definingClass = "Lwa4;", name = "q", returnType = "V", parameters = listOf("I", "Lfka;"),
+)
+
 /** Media3 DefaultAudioSink constructor. */
 private object SinkInit : Fingerprint(definingClass = "Llr4;", name = "<init>")
 
@@ -120,6 +125,10 @@ val aiDjPatch = bytecodePatch(
 
         QueueItemMetadata.method.addInstructions(
             0, "invoke-static/range { p0 .. p0 }, $BRIDGE->onQueueItem(Ljava/lang/Object;)V",
+        )
+
+        TrackTransition.method.addInstructions(
+            0, "invoke-static { p1 }, $BRIDGE->transitionReason(I)I\nmove-result p1",
         )
 
         HandleBuffer.method.addInstructions(

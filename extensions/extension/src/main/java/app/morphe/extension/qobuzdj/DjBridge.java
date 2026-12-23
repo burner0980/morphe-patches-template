@@ -73,6 +73,20 @@ public final class DjBridge {
         }
     }
 
+    static volatile boolean djChangingTrack;
+
+    /**
+     * Qobuz only moves its queue on when a track changes by itself (reason 1). The DJ
+     * changes tracks with a seek (reason 2), so report its own seeks as automatic.
+     */
+    public static int transitionReason(int reason) {
+        if (djChangingTrack && reason == 2) {
+            DjLog.i("song change passed to Qobuz as automatic");
+            return 1;
+        }
+        return reason;
+    }
+
     public static void onSink(Object sink) {
         Tap tap = new Tap();
         tap.deck = buildingDeck;
