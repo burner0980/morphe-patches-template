@@ -46,6 +46,7 @@ final class DjEngine implements Runnable {
     private BassSwap bassOld, bassNew;
     private double outPhrase = -1; // media time of a beat that starts a phrase
     private final DjSettings settings;
+    private int previewSkips;
     private int errors, nextIndex = -1, expected = -1;
     private final DjSelector memory;
     private String naturalId;
@@ -101,6 +102,7 @@ final class DjEngine implements Runnable {
         if (state == State.FADE) { fade(dt); return; }
         if (state == State.RECOVER) { recover(dt); return; }
 
+        if (settings.skipPreviews() && skipPreview()) return;
         if (!settings.enabled()) {
             if (currentId != null || state != State.IDLE) {
                 reset();
@@ -180,8 +182,42 @@ final class DjEngine implements Runnable {
     /** Learns from how the previous track ended when the DJ did not end it. */
     private void judgeLast(String newId) {
         if (lastItem == null || lastDuration <= 0 || Qobuz.id(lastItem).equals(newId)) return;
+        if (Qobuz.listedMs(lastItem) > 45_000 && lastPosition >= 28_000 && lastPosition <= 31_500) {
+            memory.observed(lastItem, true); // cut off where previews end
+            lastItem = null;
+            return;
+        }
         memory.feedback(lastItem, lastPosition < lastDuration / 2 ? -1f : 0.3f);
         lastItem = null;
+    }
+
+    /**
+     * Moves past a track Qobuz will only play as a 30 second preview. It does not
+     * unlock anything. Stops after ten in a row, for accounts where all are previews.
+     */
+    private boolean skipPreview() {
+        Object item = Qobuz.currentItem(a);
+        if (item == null) return false;
+        long duration = Qobuz.duration(a);
+        boolean longSong = Qobuz.listedMs(item) > 45_000;
+        if (duration > 45_000) {
+            // The player may report the listed length, so keep what was learned.
+            if (!memory.previewOnly(item)) {
+                previewSkips = 0;
+                return false;
+            }
+        } else if (longSong && duration >= 29_000 && duration <= 31_500) {
+            memory.observed(item, true);
+        } else if (!memory.previewOnly(item)) {
+            return false;
+        }
+        if (previewSkips >= 10 || Qobuz.naturalNext(a) < 0) return false;
+        Log.i("QobuzDJ", "skipping a preview-only track");
+        previewSkips++;
+        reset();
+        lastItem = null; // not the user's skip, so no penalty
+        Qobuz.next(a);
+        return true;
     }
 
     private void scout() {

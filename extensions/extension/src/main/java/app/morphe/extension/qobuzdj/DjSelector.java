@@ -60,8 +60,28 @@ final class DjSelector {
         return track != null ? track : id;
     }
 
+    private final Set<String> blocked = new java.util.HashSet<>(); // this run only
+    private Boolean flagsMean; // whether Qobuz's sample flags really mean "preview only"
+
+    private static boolean flagged(Object item) {
+        return "true".equals(Qobuz.extra(item, "SAMPLE"))
+                || "false".equals(Qobuz.extra(item, "PLAYABLE"));
+    }
+
+    /** Learns from what a track actually did: full length, or cut off at 30 seconds. */
+    void observed(Object item, boolean preview) {
+        if (preview) blocked.add(note(item));
+        else blocked.remove(note(item));
+        if (flagged(item)) flagsMean = preview;
+    }
+
+    boolean previewOnly(Object item) {
+        return blocked.contains(note(item)) || Boolean.TRUE.equals(flagsMean) && flagged(item);
+    }
+
     private String note(Object item) {
         String id = Qobuz.id(item), track = Qobuz.track(item);
+        if (Boolean.TRUE.equals(flagsMean) && flagged(item)) blocked.add(track);
         if (id != null) songs.put(id, track);
         return track;
     }
@@ -248,7 +268,7 @@ final class DjSelector {
         if (current >= 0 && current < queue.size()) seen.add(queue.get(current));
         for (int i = from; i < queue.size(); i++) {
             String track = queue.get(i);
-            if (i != current && !played.contains(track) && seen.add(track)) result.add(i);
+            if (i != current && !played.contains(track) && !blocked.contains(track) && seen.add(track)) result.add(i);
         }
         return result;
     }

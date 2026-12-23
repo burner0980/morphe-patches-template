@@ -124,6 +124,15 @@ final class Qobuz {
         return track != null ? track : id(item);
     }
 
+    /** The song's full length as listed in the catalogue, 0 if unknown. */
+    static long listedMs(Object item) {
+        Object metadata = item == null ? null : field(item, "d");
+        Object bundle = metadata == null ? null : field(metadata, "K");
+        Object value = bundle == null ? null
+                : ((android.os.Bundle) bundle).get("android.media.metadata.DURATION");
+        return value instanceof Long ? (Long) value : 0;
+    }
+
     static String album(Object item) {
         Object metadata = item == null ? null : field(item, "d");
         Object title = metadata == null ? null : field(metadata, "c");

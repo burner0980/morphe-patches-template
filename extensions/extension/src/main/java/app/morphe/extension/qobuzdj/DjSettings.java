@@ -19,6 +19,7 @@ final class DjSettings {
     boolean levelling() { return !pure() && p.getBoolean("levelling", true); }
     boolean era() { return p.getBoolean("era", true); }
     boolean usb() { return p.getBoolean("usb", true); }
+    boolean skipPreviews() { return p.getBoolean("skipPreviews", true); }
     boolean trim() { return p.getBoolean("trim", true); }
     int fadeSeconds() { return p.getInt("fadeSeconds", 12); }
 }
