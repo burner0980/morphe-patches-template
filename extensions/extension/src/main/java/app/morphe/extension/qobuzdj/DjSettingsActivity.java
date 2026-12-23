@@ -28,7 +28,7 @@ public final class DjSettingsActivity extends Activity {
 
         toggle("crossfade", "Crossfade");
         toggle("beatMatch", "Beat matching");
-        barsButton();
+        toggle("useBars", "Beat-matched blends of 8 or 16 bars");
         toggle("bassSwap", "Bass swap");
         toggle("trim", "Trim silence and reverb tails");
         toggle("noRepeats", "Skip songs already played this session");
@@ -71,22 +71,6 @@ public final class DjSettingsActivity extends Activity {
         b.setText(title);
         b.setOnClickListener(v -> action.run());
         list.addView(b);
-    }
-
-    /** Cycles 16 bars, 32 bars, off. */
-    private void barsButton() {
-        Button b = new Button(this);
-        b.setText(barsLabel(prefs.getInt("bars", 16)));
-        b.setOnClickListener(v -> {
-            int now = prefs.getInt("bars", 16), next = now == 16 ? 32 : now == 32 ? 0 : 16;
-            prefs.edit().putInt("bars", next).apply();
-            b.setText(barsLabel(next));
-        });
-        list.addView(b);
-    }
-
-    private static String barsLabel(int bars) {
-        return "Beat-matched blend: " + (bars == 0 ? "off (use seconds)" : bars + " bars");
     }
 
     private void fadeSlider() {

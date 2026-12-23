@@ -106,6 +106,21 @@ public final class BeatAnalyzer {
         return chosen;
     }
 
+    /**
+     * Time from the first buffer to where the outro starts: the last two-second stretch
+     * that is still near the song's full level (within 3 dB). -1 if none was.
+     */
+    public synchronized long outroOffsetUs(float loud) {
+        int first = Math.max(0, count - SIZE);
+        double sum = 0;
+        for (int i = count - 1, n = 0; i >= first; i--) {
+            sum += level[i % SIZE];
+            if (++n > 200) { sum -= level[(i + 200) % SIZE]; n = 200; }
+            if (n == 200 && sum / n >= loud * 0.5) return time[(i + 199) % SIZE] - firstPts;
+        }
+        return -1;
+    }
+
     public synchronized void reset() {
         lastPts = firstSoundUs = lastSoundUs = Long.MIN_VALUE;
         count = inHop = 0;

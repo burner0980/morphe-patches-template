@@ -14,7 +14,7 @@ final class DjSettings {
     boolean trim() { return p.getBoolean("trim", true); }
     boolean noRepeats() { return p.getBoolean("noRepeats", true); }
     boolean bassSwap() { return p.getBoolean("bassSwap", true); }
-    /** Length of beat-matched blends: 16 or 32 bars, or 0 to use the seconds slider. */
-    int bars() { return p.getInt("bars", 16); }
+    /** Beat-matched blends last 8 or 16 bars rather than a number of seconds. */
+    boolean bars() { return p.getBoolean("useBars", true); }
     int fadeSeconds() { return p.getInt("fadeSeconds", 8); }
 }

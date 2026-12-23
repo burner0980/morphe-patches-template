@@ -28,6 +28,7 @@ final class Mixer implements Runnable {
     private BassSwap bassOld, bassNew;
     private float speedA = 1; // last tempo sent to the main player
     private long nextLength;  // of the upcoming song, 0 if unknown
+    private long outroMs;     // how long this song winds down for, 0 if unknown
 
     Mixer(Application app, Object factory, Object player) {
         this.settings = new DjSettings(app);
@@ -110,29 +111,29 @@ final class Mixer implements Runnable {
         }
     }
 
-    /** The longest blend the settings could ask for: bars at 80 bpm, a third of the song. */
+    /** The longest blend possible: 16 bars at about 70 bpm, or a third of the song. */
     private long longestBlend(long duration) {
         long seconds = settings.fadeSeconds() * 1000L;
-        if (!settings.beatMatch() || settings.bars() == 0) return seconds;
-        return Math.max(seconds, Math.min(settings.bars() * 3500L, duration / 3));
+        if (!settings.beatMatch() || !settings.bars()) return seconds;
+        return Math.max(seconds, Math.min(56_000, duration / 3));
     }
 
     /** How long before the end to start checking the next song. */
-    private long startAt(long duration) { return longestBlend(duration) + 75_000; }
+    private long startAt(long duration) { return longestBlend(duration) + 85_000; }
 
-    /** Blend length for a matched pair, halving the bar count until both songs have room. */
+    /**
+     * 16 bars when both songs are long enough and this one winds down for at least
+     * 8 bars, otherwise 8 bars. Very short songs use the seconds setting.
+     */
     private long matchedLength(long outgoingMs) {
         long seconds = settings.fadeSeconds() * 1000L;
-        if (settings.bars() == 0) return seconds;
+        if (!settings.bars()) return seconds;
         long shorter = nextLength > 0 ? Math.min(outgoingMs, nextLength) : outgoingMs;
-        for (int bars = settings.bars(); bars >= 4; bars /= 2) {
-            long length = Math.round(bars * 4 * outPeriod);
-            if (length <= shorter / 3) {
-                DjLog.i("blend: " + bars + " bars, " + length / 1000 + " s");
-                return length;
-            }
-        }
-        return seconds;
+        long eight = Math.round(32 * outPeriod), sixteen = 2 * eight;
+        int bars = sixteen <= shorter / 4 && outroMs >= eight ? 16 : eight <= shorter / 3 ? 8 : 0;
+        DjLog.i("outro " + outroMs / 1000 + " s, shorter song " + shorter / 1000 + " s: "
+                + (bars == 0 ? "too short for bars" : bars + " bar blend"));
+        return bars == 16 ? sixteen : bars == 8 ? eight : seconds;
     }
 
     /** A new song started. If it came up by itself and was already played, move on. */
@@ -198,7 +199,7 @@ final class Mixer implements Runnable {
         if (main != null && main.positionUs != Long.MIN_VALUE) loud = main.beats.loudness(main.positionUs);
         Qobuz.setPlayWhenReady(b, false);
         Qobuz.setItem(b, Qobuz.currentItem(a));
-        tailFrom = Qobuz.duration(a) - 30_000;
+        tailFrom = Qobuz.duration(a) - 40_000;
         Qobuz.seek(b, tailFrom);
         if (tap != null) tap.beats.reset();
         Qobuz.prepare(b);
@@ -208,6 +209,13 @@ final class Mixer implements Runnable {
     private void ready(long duration) {
         DjBridge.Tap tap = DjBridge.deckTap;
         endMs = 0;
+        outroMs = 0;
+        if (tap != null && Qobuz.state(b) == 4 && loud > 0) {
+            long start = tap.beats.outroOffsetUs(loud);
+            long end = tap.beats.lastBodyOffsetUs(loud);
+            // No full-level audio in the whole window means the outro is at least that long.
+            outroMs = start < 0 ? Math.max(0, end / 1000) : Math.max(0, (end - start) / 1000);
+        }
         if (settings.trim() && tap != null && Qobuz.state(b) == 4) {
             long last = loud > 0 ? tap.beats.lastBodyOffsetUs(loud) : tap.beats.lastSoundOffsetUs();
             if (last >= 0) endMs = Math.min(duration, tailFrom + last / 1000 + 200);
