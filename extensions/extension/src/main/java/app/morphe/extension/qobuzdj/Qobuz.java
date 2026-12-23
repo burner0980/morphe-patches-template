@@ -133,6 +133,13 @@ final class Qobuz {
         return value instanceof Long ? (Long) value : 0;
     }
 
+    /** "Title / Artist" for the log. */
+    static String name(Object item) {
+        Object metadata = item == null ? null : field(item, "d");
+        if (metadata == null) return "nothing";
+        return "'" + field(metadata, "a") + "' / " + field(metadata, "b");
+    }
+
     static String album(Object item) {
         Object metadata = item == null ? null : field(item, "d");
         Object title = metadata == null ? null : field(metadata, "c");

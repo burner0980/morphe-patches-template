@@ -1,7 +1,6 @@
 package app.morphe.extension.qobuzdj;
 
 import android.media.audiofx.Equalizer;
-import android.util.Log;
 
 /** Turns down one player's low end, so two basslines never play at full strength. */
 final class BassSwap {
@@ -18,7 +17,7 @@ final class BassSwap {
             eq.setEnabled(true);
             return new BassSwap(eq);
         } catch (RuntimeException e) {
-            Log.w("QobuzDJ", "no equalizer", e);
+            DjLog.e("no equalizer", e);
             return null;
         }
     }
@@ -36,7 +35,7 @@ final class BassSwap {
                 eq.setBandLevel(band, (short) (floor * weight * step / 20));
             }
         } catch (RuntimeException e) {
-            Log.w("QobuzDJ", "equalizer failed", e);
+            DjLog.e("equalizer failed", e);
         }
     }
 
@@ -44,7 +43,7 @@ final class BassSwap {
         try {
             eq.release();
         } catch (RuntimeException e) {
-            Log.w("QobuzDJ", "equalizer release failed", e);
+            DjLog.e("equalizer release failed", e);
         }
     }
 }

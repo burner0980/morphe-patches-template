@@ -2,7 +2,6 @@ package app.morphe.extension.qobuzdj;
 
 import android.app.Application;
 import android.os.SystemClock;
-import android.util.Log;
 
 import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
@@ -35,10 +34,12 @@ public final class DjBridge {
             Object f = factory.get();
             if (f == null) return;
             if (engine != null) engine.stop();
+            DjLog.init((Application) Qobuz.field(f, "a"));
+            DjLog.i("--- DJ started ---");
             engine = new DjEngine((Application) Qobuz.field(f, "a"), f, player);
             engine.start();
         } catch (Throwable t) {
-            Log.e("QobuzDJ", "start failed", t);
+            DjLog.e("start failed", t);
         }
     }
 
@@ -50,7 +51,7 @@ public final class DjBridge {
         try {
             DjEngine.userPlayNext(items.size());
         } catch (Throwable t) {
-            Log.w("QobuzDJ", "pin failed", t);
+            DjLog.e("pin failed", t);
         }
     }
 
@@ -58,7 +59,7 @@ public final class DjBridge {
         try {
             DjEngine.userMoved(from);
         } catch (Throwable t) {
-            Log.w("QobuzDJ", "pin failed", t);
+            DjLog.e("pin failed", t);
         }
     }
 
@@ -68,7 +69,7 @@ public final class DjBridge {
             // a = queue id (the player's media id), w = release date
             Years.note((String) Qobuz.field(item, "a"), (String) Qobuz.field(item, "w"));
         } catch (Throwable t) {
-            Log.w("QobuzDJ", "no release date", t);
+            DjLog.e("no release date", t);
         }
     }
 
@@ -96,7 +97,7 @@ public final class DjBridge {
             int[] f = Qobuz.format(sink);
             if (f != null) tap.beats.add(buffer, pts, f[0], f[1], f[2]);
         } catch (Throwable t) {
-            Log.w("QobuzDJ", "tap failed", t);
+            DjLog.e("tap failed", t);
         }
     }
 

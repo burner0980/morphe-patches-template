@@ -1,8 +1,12 @@
 package app.morphe.extension.qobuzdj;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Bundle;
+import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
@@ -18,6 +22,7 @@ public final class DjSettingsActivity extends Activity {
         super.onCreate(saved);
         prefs = getSharedPreferences(DjSettings.FILE, MODE_PRIVATE);
         setTitle("Qobuz DJ");
+        DjLog.init(this);
         list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         int pad = Math.round(20 * getResources().getDisplayMetrics().density);
@@ -35,6 +40,7 @@ public final class DjSettingsActivity extends Activity {
         toggle("skipPreviews", true, "Skip preview-only tracks", "Songs Qobuz only plays 30 seconds of.");
         toggle("pure", false, "Pure mode", "No tempo, bass or volume changes.");
         fadeSlider();
+        logSection();
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFitsSystemWindows(true);
@@ -50,6 +56,45 @@ public final class DjSettingsActivity extends Activity {
         s.setChecked(prefs.getBoolean(key, fallback));
         s.setOnCheckedChangeListener((view, on) -> prefs.edit().putBoolean(key, on).apply());
         list.addView(s);
+    }
+
+    private void logSection() {
+        final TextView view = new TextView(this);
+        view.setTextSize(11);
+        view.setTextIsSelectable(true);
+        button("Refresh log", () -> showLog(view));
+        button("Copy log", () -> {
+            ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            clipboard.setPrimaryClip(ClipData.newPlainText("Qobuz DJ log", DjLog.read()));
+        });
+        button("Share log", () -> {
+            Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(Intent.EXTRA_TEXT, DjLog.read());
+            startActivity(Intent.createChooser(send, "Share DJ log"));
+        });
+        button("Clear log", () -> {
+            DjLog.clear();
+            showLog(view);
+        });
+        list.addView(view);
+        showLog(view);
+    }
+
+    /** Newest lines first. */
+    private void showLog(TextView view) {
+        String[] lines = DjLog.read().split("\n");
+        StringBuilder text = new StringBuilder();
+        for (int i = lines.length - 1; i >= Math.max(0, lines.length - 200); i--) {
+            text.append(lines[i]).append('\n');
+        }
+        view.setText(text.length() > 1 ? text : "Nothing logged yet. Play a few songs, then refresh.");
+    }
+
+    private void button(String title, Runnable action) {
+        Button b = new Button(this);
+        b.setText(title);
+        b.setOnClickListener(v -> action.run());
+        list.addView(b);
     }
 
     private void fadeSlider() {

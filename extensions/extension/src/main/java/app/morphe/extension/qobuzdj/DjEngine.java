@@ -7,7 +7,6 @@ import android.media.AudioManager;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
-import android.util.Log;
 
 /**
  * Deck A is Qobuz's own player, so the queue, notification and UI keep working.
@@ -47,6 +46,7 @@ final class DjEngine implements Runnable {
     private double outPhrase = -1; // media time of a beat that starts a phrase
     private final DjSettings settings;
     private int previewSkips;
+    private State logged = State.IDLE;
     private int errors, nextIndex = -1, expected = -1;
     private final DjSelector memory;
     private String naturalId;
@@ -67,11 +67,13 @@ final class DjEngine implements Runnable {
 
     /** The user chose "play next". */
     static void userPlayNext(int count) {
+        DjLog.i("play next used for " + count + " track(s): pinning them");
         if (active != null) active.memory.expectPins(count, Qobuz.count(active.a));
     }
 
     /** The user dragged a track to a new place. */
     static void userMoved(int from) {
+        if (!moving) DjLog.i("track moved by the app or you, from " + from + ": pinning it");
         if (!moving && active != null) active.memory.pin(Qobuz.id(Qobuz.itemAt(active.a, from)));
     }
 
@@ -85,8 +87,12 @@ final class DjEngine implements Runnable {
         if (stopped) return;
         try {
             tick();
+            if (state != logged) {
+                logged = state;
+                DjLog.i("state " + state);
+            }
         } catch (Throwable t) {
-            Log.e("QobuzDJ", "mixing failed", t);
+            DjLog.e("mixing failed", t);
             reset();
             if (++errors >= 3) return; // give up and leave normal playback alone
         }
@@ -132,6 +138,10 @@ final class DjEngine implements Runnable {
             }
             currentId = id;
             memory.add(Qobuz.currentItem(a));
+            DjLog.i("now playing " + Qobuz.name(Qobuz.currentItem(a)) + " [" + (Qobuz.index(a) + 1) + "/"
+                    + Qobuz.count(a) + "] shuffle=" + Qobuz.shuffle(a) + " repeat=" + Qobuz.repeatMode(a));
+            DjLog.i("settings: dj=" + settings.enabled() + " chooseOrder=" + settings.reorder()
+                    + " beatMatch=" + settings.beatMatch() + " pure=" + settings.pure());
             lastItem = Qobuz.currentItem(a);
             lastPosition = lastDuration = 0;
             gain = memory.albumMode(a) ? 1 : gainFor(id);
@@ -146,7 +156,10 @@ final class DjEngine implements Runnable {
             lastPosition = position;
             lastDuration = duration;
         }
-        if (duration < 90_000) return; // also covers unknown duration
+        if (duration < 90_000) {
+            if (duration > 0) DjLog.i("no mix: track is under 90 s");
+            return;
+        } // also covers unknown duration
         long remaining = (endMs > 0 ? endMs : duration) - position;
 
         if (state != State.IDLE && duration - position > 150_000) { reset(); currentId = id; return; }
@@ -168,7 +181,12 @@ final class DjEngine implements Runnable {
                 if (Qobuz.state(b) == 4 || remaining < 32_000) finishTail(duration);
                 break;
             case SCOUTED:
-                if (!stillNext()) { reset(); currentId = id; break; }
+                if (!stillNext()) {
+                    DjLog.i("starting over: the chosen track left the queue or a pinned one is next");
+                    reset();
+                    currentId = id;
+                    break;
+                }
                 if (remaining <= 28_000) arm(position, remaining);
                 break;
             case SYNC:
@@ -212,7 +230,7 @@ final class DjEngine implements Runnable {
             return false;
         }
         if (previewSkips >= 10 || Qobuz.naturalNext(a) < 0) return false;
-        Log.i("QobuzDJ", "skipping a preview-only track");
+        DjLog.i("skipping a preview-only track");
         previewSkips++;
         reset();
         lastItem = null; // not the user's skip, so no penalty
@@ -221,16 +239,33 @@ final class DjEngine implements Runnable {
     }
 
     private void scout() {
-        if (Qobuz.repeatMode(a) == 1 || (!settings.usb() && usbOutput()) || memory.albumMode(a)) { state = State.SKIP; return; }
+        String why = Qobuz.repeatMode(a) == 1 ? "repeat one is on"
+                : !settings.usb() && usbOutput() ? "USB DAC with USB mixing off"
+                : memory.albumMode(a) ? "one album queue with shuffle off" : null;
+        if (why != null) {
+            DjLog.i("no mix: " + why);
+            state = State.SKIP;
+            return;
+        }
         askForMore();
         analyseCurrent();
         int natural = Qobuz.naturalNext(a);
-        options = !settings.reorder() || memory.holdsNext(a)
+        boolean held = settings.reorder() && memory.holdsNext(a);
+        DjLog.i("queue's next is " + Qobuz.name(Qobuz.itemAt(a, natural))
+                + (held ? ": keeping it (pinned or same album)" : "")
+                + (settings.reorder() ? "" : ": order choosing is off"));
+        options = !settings.reorder() || held
                 ? java.util.Collections.<Integer>emptyList()
                 : memory.candidates(a, currentPeriod);
         // Nothing to choose: mix into whatever the queue plays next.
         if (options.isEmpty() && natural >= 0) options = java.util.Collections.singletonList(natural);
         if (options.isEmpty()) return; // autoplay may still be loading: try again shortly
+        StringBuilder choices = new StringBuilder("candidates:");
+        for (int i = 0; i < Math.min(5, options.size()); i++) {
+            choices.append(" #").append(options.get(i) + 1).append(' ')
+                    .append(Qobuz.name(Qobuz.itemAt(a, options.get(i)))).append(';');
+        }
+        DjLog.i(choices.toString());
         DjBridge.deckTap = null;
         DjBridge.buildingDeck = true;
         try {
@@ -307,7 +342,11 @@ final class DjEngine implements Runnable {
         Object controller = queueController;
         int current = Qobuz.index(a);
         int target = nextIndex < current ? current : current + 1;
-        if (controller == null || nextIndex == target) return;
+        if (controller == null || nextIndex == target) {
+            DjLog.i(controller == null ? "cannot move: no queue controller" : "already next, nothing to move");
+            return;
+        }
+        DjLog.i("moving #" + (nextIndex + 1) + " to #" + (target + 1));
         moving = true;
         try {
             Qobuz.move(controller, nextIndex, target);
@@ -354,6 +393,7 @@ final class DjEngine implements Runnable {
         in = bestGrid;
         leadMs = bestLead;
         nextGain = gainFor(nextId);
+        DjLog.i("picked " + Qobuz.name(nextItem) + (in == null ? ", no tempo found" : ", bpm " + Math.round(in.bpm())));
         queueNext();
 
         Qobuz.setPlayWhenReady(b, false);
@@ -375,6 +415,8 @@ final class DjEngine implements Runnable {
             if (last >= 0) endMs = Math.min(duration, tailFrom + last / 1000 + 200);
         }
         Qobuz.setPlayWhenReady(b, false);
+        DjLog.i("queue's next is now " + Qobuz.name(Qobuz.itemAt(a, Qobuz.naturalNext(a)))
+                + "; end trimmed by " + (endMs > 0 ? (duration - endMs) / 1000 : 0) + " s");
         state = State.SCOUTED;
     }
 
@@ -414,6 +456,7 @@ final class DjEngine implements Runnable {
         Qobuz.seek(b, position + 150);
         Qobuz.setPlayWhenReady(b, true);
         bSpeed = 1;
+        DjLog.i("armed: fade " + fadeMs + " ms, " + (outPeriod > 0 ? "beat matched, speed " + speed : "plain"));
         state = State.SYNC;
     }
 
@@ -432,7 +475,7 @@ final class DjEngine implements Runnable {
         long allowed = remaining > fadeMs ? 60 : 300;
         if (!ready || Math.abs(drift) > allowed) {
             if (remaining < 3000) {
-                Log.i("QobuzDJ", "no mix: ready " + ready + ", drift " + drift + " ms");
+                DjLog.i("no mix: ready " + ready + ", drift " + drift + " ms");
                 state = State.SKIP; // could not line up: play through
             }
             return;
@@ -444,7 +487,7 @@ final class DjEngine implements Runnable {
         } else if (!onBeat && remaining > fadeMs + LOAD_AHEAD_MS - outPeriod) {
             return;
         }
-        Log.i("QobuzDJ", "handover: drift " + drift + " ms, " + remaining + " ms left");
+        DjLog.i("handover: drift " + drift + " ms, " + remaining + " ms left");
 
         // Hand over: B carries the old track, A starts the new one.
         setB(1);
@@ -524,7 +567,7 @@ final class DjEngine implements Runnable {
             long left = end - Qobuz.position(b);
             fadeFor = Math.max(1000, Math.min(left, Math.min(fadeMs + LOAD_AHEAD_MS + phraseWait(),
                     settings.fadeSeconds() * 1000L + LOAD_AHEAD_MS)));
-            Log.i("QobuzDJ", "next track loaded in "
+            DjLog.i("next track loaded in "
                     + (SystemClock.elapsedRealtime() - fadeStarted) + " ms, fade " + fadeFor + " ms");
         }
         if (outPeriod > 0) phaseLock();
@@ -615,7 +658,7 @@ final class DjEngine implements Runnable {
             }
             releaseDeck();
         } catch (Throwable t) {
-            Log.w("QobuzDJ", "cleanup failed", t);
+            DjLog.e("cleanup failed", t);
         }
     }
 }
