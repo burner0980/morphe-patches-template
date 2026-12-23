@@ -14,12 +14,13 @@ import java.util.Set;
 
 /** The DJ's memory and taste: what was heard, what was skipped, what fits next. */
 final class DjSelector {
-    private static final int LIMIT = 3000, RECENT = 8;
+    private static final int LIMIT = 10000, RECENT = 8;
     private static final long SESSION_GAP_MS = 6 * 60 * 60 * 1000L;
     private final SharedPreferences store;
     private final LinkedHashSet<String> played = new LinkedHashSet<>(); // oldest first
     private final Set<String> playlist = new LinkedHashSet<>(), pinned = new LinkedHashSet<>();
     private final LinkedList<String> artists = new LinkedList<>(), genres = new LinkedList<>();
+    private final java.util.Map<String, String> songs = new java.util.HashMap<>(); // media id to track
     private final Random random = new Random();
     private int pinCount, pinSizeBefore;
 
@@ -53,11 +54,24 @@ final class DjSelector {
                 .apply();
     }
 
+    /** Looks up the song behind a media id, so history survives queue reloads. */
+    private String song(String id) {
+        String track = songs.get(id);
+        return track != null ? track : id;
+    }
+
+    private String note(Object item) {
+        String id = Qobuz.id(item), track = Qobuz.track(item);
+        if (id != null) songs.put(id, track);
+        return track;
+    }
+
     void add(Object item) {
         String id = Qobuz.id(item);
         if (id == null) return;
-        boolean again = played.remove(id);
-        played.add(id);
+        String track = note(item);
+        boolean again = played.remove(track);
+        played.add(track);
         pinned.remove(id);
         while (played.size() > LIMIT) played.remove(played.iterator().next());
         if (!again) {
@@ -85,22 +99,24 @@ final class DjSelector {
         store.edit().putFloat(key, value).apply();
     }
 
-    boolean contains(String id) { return played.contains(id); }
+    boolean heard(Object item) { return played.contains(note(item)); }
+
+    boolean contains(String id) { return played.contains(song(id)); }
 
     /** Beat period in microseconds, or 0 if this track has not been analysed. */
-    double period(String id) { return store.getFloat("t:" + id, 0); }
+    double period(String id) { return store.getFloat("t:" + song(id), 0); }
     /** Loudness (mean square of the loud parts), or 0 if unknown. */
-    float loudness(String id) { return store.getFloat("l:" + id, 0); }
+    float loudness(String id) { return store.getFloat("l:" + song(id), 0); }
 
-    void learn(String id, double periodUs) { store.edit().putFloat("t:" + id, (float) periodUs).apply(); }
+    void learn(String id, double periodUs) { store.edit().putFloat("t:" + song(id), (float) periodUs).apply(); }
     void learnLoudness(String id, float value) {
-        if (value > 0) store.edit().putFloat("l:" + id, value).apply();
+        if (value > 0) store.edit().putFloat("l:" + song(id), value).apply();
     }
 
     /** Musical key as BeatAnalyzer numbers it, or -1. */
-    int key(String id) { return (int) store.getFloat("k:" + id, 0) - 1; }
+    int key(String id) { return (int) store.getFloat("k:" + song(id), 0) - 1; }
     void learnKey(String id, int key) {
-        if (key >= 0) store.edit().putFloat("k:" + id, key + 1).apply();
+        if (key >= 0) store.edit().putFloat("k:" + song(id), key + 1).apply();
     }
 
     /** Volume that brings a loud track down to a common level. Quiet ones are not boosted. */
@@ -150,32 +166,41 @@ final class DjSelector {
                 && album.equals(Qobuz.extra(Qobuz.currentItem(player), "ALBUM_ID"));
     }
 
+    /** The songs in the queue, in order. */
     private List<String> queue(Object player) {
-        List<String> ids = new ArrayList<>();
-        for (int i = 0; i < Qobuz.count(player); i++) ids.add(Qobuz.id(Qobuz.itemAt(player, i)));
-        // A different first track means a new queue. Autoplay only appends.
-        if (!ids.isEmpty() && !playlist.contains(ids.get(0))) {
+        List<String> tracks = new ArrayList<>();
+        for (int i = 0; i < Qobuz.count(player); i++) tracks.add(note(Qobuz.itemAt(player, i)));
+        // A different first song means a new queue. Autoplay only appends.
+        if (!tracks.isEmpty() && !playlist.contains(tracks.get(0))) {
             playlist.clear();
-            playlist.addAll(ids);
+            playlist.addAll(tracks);
         }
-        return ids;
+        return tracks;
     }
 
-    int freshCount(Object player) { return unplayed(queue(player), Qobuz.index(player)).size(); }
+    int freshCount(Object player) {
+        return unplayed(queue(player), Qobuz.index(player), Qobuz.index(player) + 1).size();
+    }
 
-    /** Queue indexes to try, best first. The user's own tracks outrank autoplay's. */
+    /**
+     * Unheard queue indexes to try, best first. Only tracks ahead are offered, so the
+     * queue always moves forward; going back is for repeat-all. Empty means play on.
+     */
     List<Integer> candidates(Object player, double outPeriod) {
         List<String> queue = queue(player);
         int current = Qobuz.index(player);
-        List<Integer> fresh = unplayed(queue, current);
-        if (fresh.isEmpty()) {
-            // The whole playlist has played: start it again. Autoplay extras stay heard.
-            List<String> heard = new ArrayList<>(played);
-            heard.retainAll(playlist);
-            int keep = Math.min(5, playlist.size() / 2);
-            for (int i = 0; i < heard.size() - keep; i++) played.remove(heard.get(i));
-            save();
-            fresh = unplayed(queue, current);
+        List<Integer> fresh = unplayed(queue, current, current + 1);
+        if (fresh.isEmpty() && Qobuz.repeatMode(player) == 2) {
+            fresh = unplayed(queue, current, 0);
+            if (fresh.isEmpty()) {
+                // Repeat is on and everything has played: start the playlist again.
+                List<String> heard = new ArrayList<>(played);
+                heard.retainAll(playlist);
+                int keep = Math.min(50, playlist.size() / 2);
+                for (int i = 0; i < heard.size() - keep; i++) played.remove(heard.get(i));
+                save();
+                fresh = unplayed(queue, current, 0);
+            }
         }
         Object now = Qobuz.currentItem(player);
         java.util.Map<Integer, Double> scores = new java.util.HashMap<>();
@@ -217,10 +242,13 @@ final class DjSelector {
         return score;
     }
 
-    private List<Integer> unplayed(List<String> queue, int current) {
+    private List<Integer> unplayed(List<String> queue, int current, int from) {
         List<Integer> result = new ArrayList<>();
-        for (int i = 0; i < queue.size(); i++) {
-            if (i != current && !contains(queue.get(i))) result.add(i);
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        if (current >= 0 && current < queue.size()) seen.add(queue.get(current));
+        for (int i = from; i < queue.size(); i++) {
+            String track = queue.get(i);
+            if (i != current && !played.contains(track) && seen.add(track)) result.add(i);
         }
         return result;
     }

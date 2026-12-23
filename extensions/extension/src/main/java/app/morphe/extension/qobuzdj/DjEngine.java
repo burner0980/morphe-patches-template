@@ -119,7 +119,7 @@ final class DjEngine implements Runnable {
             reset();
             if (id == null) return;
             // The queue moved on by itself (or Next was pressed) to a track already heard.
-            if (arrived == wanted && settings.reorder() && !memory.albumMode(a) && memory.contains(id)
+            if (arrived == wanted && settings.reorder() && !memory.albumMode(a) && memory.heard(Qobuz.currentItem(a))
                     && !memory.isPinned(id)) {
                 java.util.List<Integer> better = memory.candidates(a, memory.period(id));
                 if (!better.isEmpty()) {
@@ -189,12 +189,11 @@ final class DjEngine implements Runnable {
         askForMore();
         analyseCurrent();
         int natural = Qobuz.naturalNext(a);
-        if (!settings.reorder() || memory.holdsNext(a)) {
-            options = natural < 0 ? java.util.Collections.<Integer>emptyList()
-                    : java.util.Collections.singletonList(natural);
-        } else {
-            options = memory.candidates(a, currentPeriod);
-        }
+        options = !settings.reorder() || memory.holdsNext(a)
+                ? java.util.Collections.<Integer>emptyList()
+                : memory.candidates(a, currentPeriod);
+        // Nothing to choose: mix into whatever the queue plays next.
+        if (options.isEmpty() && natural >= 0) options = java.util.Collections.singletonList(natural);
         if (options.isEmpty()) return; // autoplay may still be loading: try again shortly
         DjBridge.deckTap = null;
         DjBridge.buildingDeck = true;
@@ -239,6 +238,7 @@ final class DjEngine implements Runnable {
         nextIndex = options.get(tries);
         nextItem = Qobuz.itemAt(a, nextIndex);
         nextId = Qobuz.id(nextItem);
+        memory.heard(nextItem); // records which song this queue id is
         DjBridge.Tap tap = DjBridge.deckTap;
         Qobuz.setPlayWhenReady(b, false);
         Qobuz.setItem(b, nextItem);

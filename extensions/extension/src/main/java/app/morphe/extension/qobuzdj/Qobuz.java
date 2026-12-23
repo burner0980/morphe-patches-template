@@ -118,6 +118,12 @@ final class Qobuz {
         call(controller, "w", new Class<?>[]{int.class, int.class}, from, to);
     }
 
+    /** The song itself. The media id changes whenever Qobuz rebuilds the queue. */
+    static String track(Object item) {
+        String track = extra(item, "TRACK_ID");
+        return track != null ? track : id(item);
+    }
+
     static String album(Object item) {
         Object metadata = item == null ? null : field(item, "d");
         Object title = metadata == null ? null : field(metadata, "c");
