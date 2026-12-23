@@ -1,0 +1,363 @@
+package app.morphe.extension.qobuzdj;
+
+import android.app.Application;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+
+/**
+ * Crossfades from each song into the one Qobuz has lined up. A second, silent player
+ * checks that song first, then carries the old song's tail while the main player moves on.
+ */
+final class Mixer implements Runnable {
+    private enum State { IDLE, HEAD, TAIL, READY, SYNC, SWAP, FADE, RECOVER, OFF }
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final DjSettings settings;
+    private final History history;
+    private final Object factory, a;
+    private Object b, nextItem;
+    private State state = State.IDLE;
+    private String currentId, nextId;
+    private BeatAnalyzer.Grid in; // next song, anchor relative to its start
+    private double outPeriod, outAnchor, inPeriod; // media milliseconds
+    private float speed = 1, bSpeed = 1, volume = 1, loud;
+    private long endMs, leadMs, tailFrom, fadeMs, fadeFor, faded, lastTick, fadeStarted;
+    private boolean nudged, stopped;
+    private int errors, skips;
+
+    Mixer(Application app, Object factory, Object player) {
+        this.settings = new DjSettings(app);
+        this.history = new History(app);
+        this.factory = factory;
+        this.a = player;
+    }
+
+    void start() { handler.postDelayed(this, 1000); }
+
+    void stop() {
+        stopped = true;
+        handler.removeCallbacks(this);
+        reset();
+    }
+
+    @Override public void run() {
+        if (stopped) return;
+        try {
+            tick();
+        } catch (Throwable t) {
+            DjLog.e("mixing failed", t);
+            reset();
+            if (++errors >= 3) {
+                DjLog.i("three errors: DJ is off until the app restarts");
+                return;
+            }
+        }
+        boolean busy = state == State.SYNC || state == State.SWAP || state == State.FADE;
+        handler.postDelayed(this, busy ? 40 : 500);
+    }
+
+    private void tick() {
+        long now = SystemClock.elapsedRealtime(), dt = now - lastTick;
+        lastTick = now;
+        if (state == State.SWAP) { swap(dt); return; }
+        if (state == State.FADE) { fade(dt); return; }
+        if (state == State.RECOVER) { recover(dt); return; }
+
+        Object item = Qobuz.currentItem(a);
+        String id = Qobuz.id(item);
+        if (id == null || !id.equals(currentId)) {
+            reset();
+            if (id != null && Qobuz.name(item).startsWith("'null'")) return; // still loading
+            currentId = id;
+            if (id != null) arrived(item);
+            return;
+        }
+        // A song counts as played after ten seconds.
+        long position = Qobuz.position(a), duration = Qobuz.duration(a);
+        boolean playing = Qobuz.state(a) == 3 && Qobuz.playWhenReady(a);
+        if (playing && position > 10_000) history.add(Qobuz.track(item));
+        if (!settings.crossfade() || duration < 90_000) { reset(); currentId = id; return; }
+        long remaining = (endMs > 0 ? endMs : duration) - position;
+        if (state != State.IDLE && duration - position > 130_000) { reset(); currentId = id; return; }
+        if (!playing) {
+            if (b != null) Qobuz.setPlayWhenReady(b, false);
+            return;
+        }
+        switch (state) {
+            case IDLE:
+                if (remaining <= 110_000 && remaining > 45_000) head();
+                break;
+            case HEAD:
+                Qobuz.setPlayWhenReady(b, true);
+                if (Qobuz.position(b) >= 16_000 || remaining < 45_000) tail();
+                break;
+            case TAIL:
+                Qobuz.setPlayWhenReady(b, true);
+                if (Qobuz.state(b) == 4 || remaining < 30_000) ready(duration);
+                break;
+            case READY:
+                if (remaining <= 27_000) arm(position);
+                break;
+            case SYNC:
+                sync(position, remaining);
+                break;
+            default:
+                break;
+        }
+    }
+
+    /** A new song started. If it came up by itself and was already played, move on. */
+    private void arrived(Object item) {
+        boolean automatic = SystemClock.elapsedRealtime() - DjBridge.automaticAt < 3000;
+        DjLog.i("now playing " + Qobuz.name(item) + (automatic ? "" : " (chosen by you)"));
+        if (!settings.noRepeats() || !automatic || Qobuz.repeatMode(a) != 0
+                || !history.contains(Qobuz.track(item))) {
+            skips = 0;
+            return;
+        }
+        if (skips >= 25 || Qobuz.upcoming(a) == null) {
+            DjLog.i("already played, but nothing to skip to");
+            return;
+        }
+        skips++;
+        DjLog.i("already played this session: next");
+        currentId = null;
+        Qobuz.next(a);
+    }
+
+    private void head() {
+        nextItem = Qobuz.upcoming(a);
+        if (nextItem == null) return; // Qobuz may not have lined it up yet
+        if (settings.noRepeats() && Qobuz.repeatMode(a) == 0 && history.contains(Qobuz.track(nextItem))) {
+            DjLog.i("no crossfade: " + Qobuz.name(nextItem) + " was already played");
+            state = State.OFF;
+            return;
+        }
+        nextId = Qobuz.id(nextItem);
+        DjLog.i("checking " + Qobuz.name(nextItem));
+        DjBridge.deckTap = null;
+        DjBridge.buildingDeck = true;
+        try {
+            b = Qobuz.newDeck(factory);
+        } finally {
+            DjBridge.buildingDeck = false;
+        }
+        Qobuz.noAudioFocus(b, a);
+        Qobuz.setVolume(b, 0);
+        Qobuz.setItem(b, nextItem);
+        Qobuz.prepare(b);
+        Qobuz.setPlayWhenReady(b, true);
+        state = State.HEAD;
+    }
+
+    private void tail() {
+        DjBridge.Tap tap = DjBridge.deckTap;
+        in = null;
+        leadMs = 0;
+        if (tap != null && tap.beats.firstPts != Long.MIN_VALUE) {
+            long first = tap.beats.firstPts, silence = tap.beats.leadingSilenceUs();
+            if (settings.trim() && silence > 300_000) leadMs = silence / 1000 - 100;
+            BeatAnalyzer.Grid g = tap.beats.analyze(first + 500_000, first + 16_000_000);
+            if (g != null) in = new BeatAnalyzer.Grid(g.periodUs, g.anchorUs - first);
+        } else {
+            DjLog.i("no audio captured from the next song");
+        }
+        DjBridge.Tap main = DjBridge.mainTap();
+        loud = 0;
+        if (main != null && main.positionUs != Long.MIN_VALUE) loud = main.beats.loudness(main.positionUs);
+        Qobuz.setPlayWhenReady(b, false);
+        Qobuz.setItem(b, Qobuz.currentItem(a));
+        tailFrom = Qobuz.duration(a) - 30_000;
+        Qobuz.seek(b, tailFrom);
+        if (tap != null) tap.beats.reset();
+        Qobuz.prepare(b);
+        state = State.TAIL;
+    }
+
+    private void ready(long duration) {
+        DjBridge.Tap tap = DjBridge.deckTap;
+        endMs = 0;
+        if (settings.trim() && tap != null && Qobuz.state(b) == 4) {
+            long last = loud > 0 ? tap.beats.lastBodyOffsetUs(loud) : tap.beats.lastSoundOffsetUs();
+            if (last >= 0) endMs = Math.min(duration, tailFrom + last / 1000 + 200);
+        }
+        Qobuz.setPlayWhenReady(b, false);
+        DjLog.i("ready: end trimmed by " + (endMs > 0 ? (duration - endMs) / 1000 : 0) + " s");
+        state = State.READY;
+    }
+
+    private void arm(long position) {
+        outPeriod = inPeriod = 0;
+        speed = 1;
+        fadeMs = settings.fadeSeconds() * 1000L;
+        String why = match(position);
+        DjLog.i(why == null ? "beat matched, speed " + speed : "plain fade: " + why);
+        Qobuz.seek(b, position + 150);
+        Qobuz.setPlayWhenReady(b, true);
+        bSpeed = 1;
+        state = State.SYNC;
+    }
+
+    /** Sets up beat matching, or says why it cannot. */
+    private String match(long position) {
+        if (!settings.beatMatch()) return "beat matching is off";
+        if (in == null) return "no clear tempo in the next song";
+        DjBridge.Tap tap = DjBridge.mainTap();
+        if (tap == null || tap.positionUs == Long.MIN_VALUE) return "this song's audio was not captured";
+        long played = tap.positionUs + (SystemClock.elapsedRealtime() - tap.positionAt) * 1000;
+        BeatAnalyzer.Grid out = tap.beats.analyze(played - 25_000_000, played);
+        if (out == null) return "no clear tempo in this song";
+        double s = BeatAnalyzer.stretch(in.periodUs, out.periodUs);
+        if (Math.abs(s - 1) > 0.08) {
+            return "tempos too far apart, " + Math.round(out.bpm()) + " and " + Math.round(in.bpm()) + " bpm";
+        }
+        speed = (float) s;
+        outPeriod = out.periodUs / 1000;
+        outAnchor = position + (out.anchorUs - played) / 1000.0;
+        inPeriod = in.periodUs / 1000;
+        return null;
+    }
+
+    private void sync(long position, long remaining) {
+        if (!nextId.equals(Qobuz.id(Qobuz.upcoming(a)))) {
+            DjLog.i("the next song changed: starting over");
+            String id = currentId;
+            reset();
+            currentId = id;
+            return;
+        }
+        Qobuz.setPlayWhenReady(b, true);
+        boolean ready = Qobuz.state(b) == 3;
+        long drift = Qobuz.position(b) - position;
+        if (ready && Math.abs(drift) > 250) {
+            Qobuz.seek(b, position + 150);
+        } else if (ready) {
+            setB(1 - clamp(drift / 1000f, 0.05f));
+        }
+        if (remaining > fadeMs + 1500) return;
+        if (!ready || Math.abs(drift) > (remaining > fadeMs ? 60 : 300)) {
+            if (remaining < 3000) {
+                DjLog.i("no crossfade: second player not lined up, drift " + drift + " ms");
+                state = State.OFF;
+            }
+            return;
+        }
+        if (outPeriod > 0 && remaining > fadeMs && untilBeat(position, outAnchor, outPeriod, 1) >= 60) return;
+        setB(1);
+        volume = Qobuz.volume(a);
+        faded = 0;
+        state = State.SWAP;
+    }
+
+    private void swap(long dt) {
+        if (!Qobuz.playWhenReady(a) || !currentId.equals(Qobuz.id(Qobuz.currentItem(a)))) {
+            String id = currentId;
+            reset();
+            currentId = id;
+            return;
+        }
+        faded += dt;
+        float t = Math.min(1f, faded / 160f);
+        Qobuz.setVolume(b, volume * t);
+        Qobuz.setVolume(a, volume * (1 - t));
+        if (t < 1) return;
+        Qobuz.setSpeed(a, speed);
+        Qobuz.next(a);
+        DjBridge.automaticAt = -10_000; // already checked against history in head()
+        if (leadMs > 0) Qobuz.seek(a, leadMs);
+        faded = fadeFor = 0;
+        nudged = false;
+        fadeStarted = SystemClock.elapsedRealtime();
+        state = State.FADE;
+    }
+
+    private void fade(long dt) {
+        boolean play = Qobuz.playWhenReady(a);
+        Qobuz.setPlayWhenReady(b, play);
+        if (!nextId.equals(Qobuz.id(Qobuz.currentItem(a)))) {
+            DjLog.i("crossfade stopped: a different song is playing");
+            reset();
+            return;
+        }
+        if (!play) return;
+        if (Qobuz.state(a) != 3) {
+            if (SystemClock.elapsedRealtime() - fadeStarted > 15_000) reset();
+            return;
+        }
+        if (fadeFor == 0) {
+            long end = endMs > 0 ? endMs : Qobuz.duration(b);
+            fadeFor = Math.max(1000, Math.min(end - Qobuz.position(b), fadeMs + 1500));
+            DjLog.i("crossfading over " + fadeFor + " ms");
+        }
+        if (outPeriod > 0) phaseLock();
+        faded += dt;
+        double t = Math.min(1, faded / (double) fadeFor);
+        Qobuz.setVolume(a, (float) (volume * Math.sin(t * Math.PI / 2)));
+        Qobuz.setVolume(b, (float) (volume * Math.cos(t * Math.PI / 2)));
+        if (t >= 1) {
+            releaseDeck();
+            faded = 0;
+            state = State.RECOVER;
+        }
+    }
+
+    private void phaseLock() {
+        long posA = Qobuz.position(a);
+        double wall = outPeriod / Math.max(1, Math.round(outPeriod * speed / inPeriod));
+        double error = untilBeat(posA, in.anchorUs / 1000.0, inPeriod, speed)
+                - untilBeat(Qobuz.position(b), outAnchor, outPeriod, 1);
+        error -= wall * Math.round(error / wall);
+        if (!nudged && faded < 500 && Math.abs(error) > 60) {
+            nudged = true;
+            Qobuz.seek(a, Math.max(0, posA + Math.round(error * speed)));
+            return;
+        }
+        Qobuz.setSpeed(a, speed * (1 + clamp((float) (error / 2000), 0.02f)));
+    }
+
+    private void recover(long dt) {
+        if (outPeriod == 0 || !nextId.equals(Qobuz.id(Qobuz.currentItem(a)))) { reset(); return; }
+        faded += dt;
+        float t = Math.min(1f, faded / 8000f);
+        Qobuz.setSpeed(a, speed + (1 - speed) * t);
+        if (t >= 1) reset();
+    }
+
+    private static double untilBeat(long position, double anchor, double period, float rate) {
+        double d = (anchor - position) % period;
+        return (d < 0 ? d + period : d) / rate;
+    }
+
+    private static float clamp(float v, float limit) { return Math.max(-limit, Math.min(limit, v)); }
+
+    private void setB(float value) {
+        if (Math.abs(value - bSpeed) < 0.005f && value != 1) return;
+        if (value != bSpeed) Qobuz.setSpeed(b, value);
+        bSpeed = value;
+    }
+
+    private void releaseDeck() {
+        Object deck = b;
+        b = null;
+        bSpeed = 1;
+        if (deck != null) Qobuz.release(deck);
+    }
+
+    /** Back to idle, leaving the main player at normal volume and speed. */
+    private void reset() {
+        boolean touched = state == State.SWAP || state == State.FADE || state == State.RECOVER;
+        state = State.IDLE;
+        currentId = null;
+        endMs = 0;
+        try {
+            if (touched) {
+                Qobuz.setVolume(a, volume);
+                Qobuz.setSpeed(a, 1);
+            }
+            releaseDeck();
+        } catch (Throwable t) {
+            DjLog.e("cleanup failed", t);
+        }
+    }
+}

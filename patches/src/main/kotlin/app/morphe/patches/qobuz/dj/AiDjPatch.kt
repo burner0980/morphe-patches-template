@@ -8,9 +8,9 @@ import app.morphe.patcher.patch.AppTarget
 import app.morphe.patcher.patch.Compatibility
 import app.morphe.patcher.patch.bytecodePatch
 import app.morphe.patcher.patch.resourcePatch
-import org.w3c.dom.Element
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
+import org.w3c.dom.Element
 
 private const val BRIDGE = "Lapp/morphe/extension/qobuzdj/DjBridge;"
 
@@ -29,22 +29,6 @@ private object PlayerFactory : Fingerprint(
 
 /** Qobuz's local player wrapper. p1 is the ExoPlayer that the user hears. */
 private object LocalPlayerInit : Fingerprint(definingClass = "Ljo9;", name = "<init>")
-
-/** Qobuz's MediaQueueController, which owns the autoplay switch. */
-private object QueueControllerInit : Fingerprint(definingClass = "Lwqa;", name = "<init>")
-
-private object PlayNext : Fingerprint(
-    definingClass = "Lwqa;", name = "p", returnType = "V", parameters = listOf("Ljava/util/List;"),
-)
-
-private object QueueMove : Fingerprint(
-    definingClass = "Lwqa;", name = "w", returnType = "V", parameters = listOf("I", "I"),
-)
-
-/** Builds player metadata from a queue item, which carries the release date. */
-private object QueueItemMetadata : Fingerprint(
-    definingClass = "Lj9i;", name = "X", returnType = "Loma;",
-)
 
 /** Qobuz's player listener: onMediaItemTransition(reason, item). */
 private object TrackTransition : Fingerprint(
@@ -89,7 +73,7 @@ private val settingsScreen = resourcePatch {
 @Suppress("unused")
 val aiDjPatch = bytecodePatch(
     name = "AI DJ",
-    description = "Picks the next track, beat matches it and crossfades into it.",
+    description = "Crossfades and beat matches songs without touching your queue.",
 ) {
     compatibleWith(QOBUZ)
     extendWith("extensions/extension.mpe")
@@ -114,18 +98,6 @@ val aiDjPatch = bytecodePatch(
         }
         afterSuper(LocalPlayerInit, "p1", "onPlayer")
         afterSuper(SinkInit, "p0", "onSink")
-        afterSuper(QueueControllerInit, "p0", "onQueueController")
-
-        PlayNext.method.addInstructions(
-            0, "invoke-static/range { p1 .. p1 }, $BRIDGE->onPlayNext(Ljava/util/List;)V",
-        )
-        QueueMove.method.addInstructions(
-            0, "invoke-static/range { p1 .. p2 }, $BRIDGE->onQueueMove(II)V",
-        )
-
-        QueueItemMetadata.method.addInstructions(
-            0, "invoke-static/range { p0 .. p0 }, $BRIDGE->onQueueItem(Ljava/lang/Object;)V",
-        )
 
         TrackTransition.method.addInstructions(
             0, "invoke-static { p1 }, $BRIDGE->transitionReason(I)I\nmove-result p1",
