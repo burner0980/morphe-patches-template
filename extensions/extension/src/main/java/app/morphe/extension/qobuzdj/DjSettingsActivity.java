@@ -30,6 +30,8 @@ public final class DjSettingsActivity extends Activity {
         toggle("beatMatch", "Beat matching");
         toggle("useBars", "Beat-matched blends of 8 or 16 bars");
         toggle("bassSwap", "Bass swap");
+        toggle("phrases", "Start blends on a phrase");
+        toggle("levelling", "Volume levelling (turns loud songs down)");
         toggle("trim", "Trim silence and reverb tails");
         toggle("noRepeats", "Skip songs already played this session");
         fadeSlider();

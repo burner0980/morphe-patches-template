@@ -16,5 +16,7 @@ final class DjSettings {
     boolean bassSwap() { return p.getBoolean("bassSwap", true); }
     /** Beat-matched blends last 8 or 16 bars rather than a number of seconds. */
     boolean bars() { return p.getBoolean("useBars", true); }
+    boolean levelling() { return p.getBoolean("levelling", true); }
+    boolean phrases() { return p.getBoolean("phrases", true); }
     int fadeSeconds() { return p.getInt("fadeSeconds", 8); }
 }

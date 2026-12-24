@@ -25,6 +25,11 @@ final class Mixer implements Runnable {
     private long endMs, leadMs, tailFrom, fadeMs, fadeFor, faded, lastTick, fadeStarted;
     private boolean nudged, stopped;
     private int errors, skips;
+    private final Levels levels;
+    private boolean levelled;     // we have changed the main player's volume
+    private float outVolume = 1;  // the old song's volume during a blend
+    private double outPhrase = -1; // media time of a beat that starts a phrase
+    private long startLatency = 360, swapStarted; // time for the next song to become audible
     private BassSwap bassOld, bassNew;
     private float speedA = 1; // last tempo sent to the main player
     private long nextLength;  // of the upcoming song, 0 if unknown
@@ -33,6 +38,7 @@ final class Mixer implements Runnable {
     Mixer(Application app, Object factory, Object player) {
         this.settings = new DjSettings(app);
         this.history = new History(app);
+        this.levels = new Levels(app);
         this.factory = factory;
         this.a = player;
     }
@@ -138,6 +144,7 @@ final class Mixer implements Runnable {
 
     /** A new song started. If it came up by itself and was already played, move on. */
     private void arrived(Object item) {
+        level(item);
         boolean automatic = SystemClock.elapsedRealtime() - DjBridge.automaticAt < 3000;
         DjLog.i("now playing " + Qobuz.name(item) + (automatic ? "" : " (chosen by you)"));
         if (!settings.noRepeats() || !automatic || Qobuz.repeatMode(a) != 0
@@ -153,6 +160,17 @@ final class Mixer implements Runnable {
         DjLog.i("already played this session: next");
         currentId = null;
         Qobuz.next(a);
+    }
+
+    private float gainOf(Object item) {
+        return settings.levelling() ? levels.gain(Qobuz.track(item)) : 1;
+    }
+
+    /** Sets a song's level as it starts, so the volume never jumps part way through. */
+    private void level(Object item) {
+        float gain = gainOf(item);
+        if (gain < 1 || levelled) Qobuz.setVolume(a, gain);
+        levelled = gain < 1;
     }
 
     private void head() {
@@ -191,12 +209,16 @@ final class Mixer implements Runnable {
             if (settings.trim() && silence > 300_000) leadMs = silence / 1000 - 100;
             BeatAnalyzer.Grid g = tap.beats.analyze(first + 500_000, first + 16_000_000);
             if (g != null) in = new BeatAnalyzer.Grid(g.periodUs, g.anchorUs - first);
+            // An intro can be quiet, so only use it for songs not heard in full yet.
+            String next = Qobuz.track(nextItem);
+            if (levels.loudness(next) == 0) levels.learn(next, tap.beats.loudness(Long.MAX_VALUE));
         } else {
             DjLog.i("no audio captured from the next song");
         }
         DjBridge.Tap main = DjBridge.mainTap();
         loud = 0;
         if (main != null && main.positionUs != Long.MIN_VALUE) loud = main.beats.loudness(main.positionUs);
+        levels.learn(Qobuz.track(Qobuz.currentItem(a)), loud);
         Qobuz.setPlayWhenReady(b, false);
         Qobuz.setItem(b, Qobuz.currentItem(a));
         tailFrom = Qobuz.duration(a) - 40_000;
@@ -227,6 +249,7 @@ final class Mixer implements Runnable {
 
     private void arm(long position) {
         outPeriod = inPeriod = 0;
+        outPhrase = -1;
         speed = 1;
         fadeMs = settings.fadeSeconds() * 1000L;
         String why = match(position);
@@ -236,6 +259,11 @@ final class Mixer implements Runnable {
         Qobuz.setPlayWhenReady(b, true);
         bSpeed = 1;
         state = State.SYNC;
+    }
+
+    /** Extra time allowed for waiting on a 16-beat phrase. */
+    private long phraseMs() {
+        return outPhrase < 0 || outPeriod <= 0 ? 0 : Math.min(10_000, Math.round(16 * outPeriod));
     }
 
     /** Sets up beat matching, or says why it cannot. */
@@ -255,6 +283,11 @@ final class Mixer implements Runnable {
         outPeriod = out.periodUs / 1000;
         outAnchor = position + (out.anchorUs - played) / 1000.0;
         inPeriod = in.periodUs / 1000;
+        if (settings.phrases()) {
+            long phrase = tap.beats.phrase(out, played - 55_000_000, played);
+            if (phrase != Long.MIN_VALUE) outPhrase = position + (phrase - played) / 1000.0;
+            DjLog.i(outPhrase < 0 ? "no clear phrase: starting on any beat" : "phrase found");
+        }
         return null;
     }
 
@@ -274,7 +307,7 @@ final class Mixer implements Runnable {
         } else if (ready) {
             setB(1 - clamp(drift / 1000f, 0.05f));
         }
-        if (remaining > fadeMs + 1500) return;
+        if (remaining > fadeMs + 1500 + phraseMs()) return;
         if (!ready || Math.abs(drift) > (remaining > fadeMs ? 60 : 300)) {
             if (remaining < 3000) {
                 DjLog.i("no crossfade: second player not lined up, drift " + drift + " ms");
@@ -282,10 +315,17 @@ final class Mixer implements Runnable {
             }
             return;
         }
-        if (outPeriod > 0 && remaining > fadeMs && untilBeat(position, outAnchor, outPeriod, 1) >= 60) return;
+        if (outPeriod > 0 && remaining > fadeMs) {
+            // Start early by the loading time, so the new song lands on the beat or phrase.
+            double anchor = outPhrase >= 0 ? outPhrase : outAnchor;
+            double period = outPhrase >= 0 ? 16 * outPeriod : outPeriod;
+            double wait = untilBeat(position + startLatency, anchor, period, 1);
+            if (wait >= 60) return;
+        }
         setB(1);
-        volume = Qobuz.volume(a);
+        outVolume = volume = Qobuz.volume(a);
         faded = 0;
+        swapStarted = SystemClock.elapsedRealtime();
         state = State.SWAP;
     }
 
@@ -298,12 +338,14 @@ final class Mixer implements Runnable {
         }
         faded += dt;
         float t = Math.min(1f, faded / 160f);
-        Qobuz.setVolume(b, volume * t);
-        Qobuz.setVolume(a, volume * (1 - t));
+        Qobuz.setVolume(b, outVolume * t);
+        Qobuz.setVolume(a, outVolume * (1 - t));
         if (t < 1) return;
         Qobuz.setSpeed(a, speed);
         speedA = speed;
         Qobuz.next(a);
+        volume = gainOf(nextItem); // A is silent here; the fade brings it up to this
+        levelled = volume < 1;
         DjBridge.automaticAt = -10_000; // already checked against history in head()
         if (leadMs > 0) Qobuz.seek(a, leadMs);
         faded = fadeFor = 0;
@@ -326,15 +368,17 @@ final class Mixer implements Runnable {
             return;
         }
         if (fadeFor == 0) {
+            long latency = SystemClock.elapsedRealtime() - swapStarted;
+            if (latency < 1500) startLatency = (startLatency + latency) / 2;
             long end = endMs > 0 ? endMs : Qobuz.duration(b);
-            fadeFor = Math.max(1000, Math.min(end - Qobuz.position(b), fadeMs + 1500));
+            fadeFor = Math.max(1000, Math.min(end - Qobuz.position(b), fadeMs + 1500 + phraseMs()));
             DjLog.i("crossfading over " + fadeFor + " ms");
         }
         if (outPeriod > 0) phaseLock();
         faded += dt;
         double t = Math.min(1, faded / (double) fadeFor);
         Qobuz.setVolume(a, (float) (volume * Math.sin(t * Math.PI / 2)));
-        Qobuz.setVolume(b, (float) (volume * Math.cos(t * Math.PI / 2)));
+        Qobuz.setVolume(b, (float) (outVolume * Math.cos(t * Math.PI / 2)));
         swapBass((float) t);
         if (t >= 1) {
             releaseDeck();

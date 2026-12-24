@@ -27,6 +27,36 @@ public final class BeatAnalyzer {
         return lastSoundUs == Long.MIN_VALUE ? -1 : lastSoundUs - firstPts;
     }
 
+    /**
+     * The time of a beat that starts a 16-beat phrase, found from where the level
+     * tends to change. Long.MIN_VALUE when nothing stands out.
+     */
+    public synchronized long phrase(Grid grid, long fromPts, long toPts) {
+        double[] score = new double[16];
+        int first = Math.max(0, count - SIZE), span = (int) Math.round(4 * grid.periodUs / 10_000);
+        for (int i = first + span; i + span < count; i++) {
+            long at = time[i % SIZE];
+            if (at < fromPts || time[(i + span) % SIZE] > toPts) continue;
+            double beat = (at - grid.anchorUs) / grid.periodUs;
+            if (Math.abs(beat - Math.rint(beat)) * grid.periodUs > 5_000) continue; // on beats only
+            double before = 0, after = 0;
+            for (int j = 0; j < span; j++) {
+                before += level[(i - 1 - j) % SIZE];
+                after += level[(i + j) % SIZE];
+            }
+            int slot = (int) Math.floorMod((long) Math.rint(beat), 16L);
+            score[slot] += Math.abs(Math.log((after + 1e-6) / (before + 1e-6)));
+        }
+        int best = 0;
+        double total = 0;
+        for (int i = 0; i < 16; i++) {
+            total += score[i];
+            if (score[i] > score[best]) best = i;
+        }
+        if (total <= 0 || score[best] < 2 * total / 16) return Long.MIN_VALUE;
+        return grid.anchorUs + Math.round(best * grid.periodUs);
+    }
+
     public static final class Grid {
         public final double periodUs;
         public final long anchorUs; // presentation time of one beat
