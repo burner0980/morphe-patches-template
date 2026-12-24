@@ -26,11 +26,11 @@ jobs:
           FILE="patches-$VERSION.mpp"
           cp "$(ls patches/build/libs/*.mpp | head -n 1)" "$FILE"
           gh release create "v$VERSION" "$FILE" --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" --title "v$VERSION" --notes "Qobuz AI DJ"
+            --target "$GITHUB_SHA" --title "v$VERSION" --notes "Qobuz patches by Burner + Claude"
           jq -n --arg v "$VERSION" \
             --arg t "$(date -u +%Y-%m-%dT%H:%M:%S)" \
             --arg u "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/$FILE" \
-            '{created_at:$t, description:"Qobuz AI DJ", download_url:$u, signature_download_url:"", version:$v}' \
+            '{created_at:$t, description:"Qobuz patches by Burner + Claude", download_url:$u, signature_download_url:"", version:$v}' \
             > patches-bundle.json
           git config user.name github-actions
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com

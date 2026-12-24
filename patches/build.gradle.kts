@@ -15,12 +15,12 @@ group = "app.template"
 patches {
     // TODO: Update this section with your project details.
     about {
-        name = "UserXYZ Patches"
-        description = "Patches for apps I like"
-        source = "git@github.com:UserXYZ/morphe-patches.git"
-        author = "Awesome dev"
-        contact = "na"
-        website = "na"
+        name = "Burner + Claude Patches"
+        description = "Qobuz patches made by Burner + Claude"
+        source = "git@github.com:burner0980/morphe-patches-template.git"
+        author = "Burner + Claude"
+        contact = "https://github.com/burner0980/morphe-patches-template/issues"
+        website = "https://github.com/burner0980/morphe-patches-template"
         license = "GPLv3"
     }
 }

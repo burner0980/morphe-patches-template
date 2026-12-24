@@ -1,36 +1,33 @@
-# AI DJ for Qobuz 10.3.0.2 (Morphe patch)
+# Burner + Claude Patches
 
-Beat matches and crossfades each track into the next. "AI" here means on-device
-tempo and beat detection; nothing is sent to a model or server.
+Patches for **Qobuz 10.3.0.2** (`com.qobuz.music`), made by Burner + Claude.
 
-## Build
-1. On GitHub, "Use this template" on MorpheApp/morphe-patches-template and clone it.
-2. Delete the template's example patches and extension sources. Keep its Gradle files.
-3. Copy this `patches/` and `extensions/` content into the clone.
-4. Add `gpr.user` and `gpr.key` (a GitHub token with read:packages) to
-   `~/.gradle/gradle.properties`, then run `./gradlew buildAndroid`.
-5. Apply `patches/build/libs/*.mpp` to the Qobuz 10.3.0.2 APK with Morphe.
+**Experimental.** Expect bugs, and keep an unpatched APK to go back to.
 
-Morphe re-signs the app, so uninstall the store version first (downloads are lost).
+## Patches
 
-## Behaviour
-- About 65 s before the end, a silent second player listens to 16 s of the next track.
-- Tempos within 8% (including half/double time): beat-aligned fade of 16 beats (6-12 s),
-  then the new track eases back to its own tempo.
-- Otherwise: a plain 6 s equal-power crossfade.
-- Left alone: same-album playback with shuffle off, repeat-one, tracks under 90 s,
-  USB DACs, casting.
+| Patch | What it does |
+| --- | --- |
+| AI DJ | Crossfades, 8 or 16 bar beat-matched blends, phrase alignment, volume levelling, silence trimming and skipping songs already played. Leaves your queue alone. |
+| Remove telemetry | Turns off Braze, Firebase and Facebook tracking. Qobuz's own play reporting stays on. |
+| Last.fm scrobbling | Sends what you play to your Last.fm profile. |
 
-## Status and limits
-- Not built with Gradle and not run on a device. The Java compiles against stub
-  Android classes; the beat detector was tested on synthetic click tracks only.
-- It uses the older `bytecodePatch` API, which newer Morphe accepts with a warning.
-- Untested: whether Qobuz's servers allow the second stream, and whether tempo
-  change works on every hi-res output path.
-- It uses extra data, and Qobuz's play statistics will see the outgoing track as
-  skipped a few seconds early.
-- No on/off switch: patch without "AI DJ" to remove it.
+## Install
 
-## If something fails
-`adb logcat -s QobuzDJ` shows runtime errors. Obfuscated names are all in
-`Qobuz.java` and the fingerprints in `AiDjPatch.kt`.
+1. In Morphe, add `https://github.com/burner0980/morphe-patches-template` as a source.
+2. Select the Qobuz 10.3.0.2 APK and choose your patches.
+3. Uninstall the store version first, because the patched app has a different signature.
+
+## Settings
+
+Patches with settings add their own app icon: **Qobuz DJ** (including the DJ log) and
+**Qobuz Last.fm** (needs your own Last.fm API key and secret).
+
+## Reporting a bug
+
+Open an issue with the steps and the log from **Qobuz DJ**. The log contains song names.
+
+## Credits and licence
+
+Built from the [Morphe patches template](https://github.com/MorpheApp/morphe-patches-template).
+See `LICENSE` and `NOTICE`. Not affiliated with Qobuz, Last.fm or the Morphe project.
