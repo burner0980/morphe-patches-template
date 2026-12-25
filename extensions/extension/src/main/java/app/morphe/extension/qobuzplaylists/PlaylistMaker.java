@@ -25,6 +25,7 @@ final class PlaylistMaker {
 
     volatile boolean cancelled;
     private final Prompt prompt;
+    private final Map<String, String> ids; // Qobuz genre ids, by name, for ticked genres
     private final int target, artistLimit;
     private final Progress progress;
     private final Set<String> seen = new HashSet<>();
@@ -32,8 +33,9 @@ final class PlaylistMaker {
     private final Map<String, List<Track>> found = new LinkedHashMap<>();
     private int total;
 
-    PlaylistMaker(Prompt prompt, int target, Progress progress) {
+    PlaylistMaker(Prompt prompt, Map<String, String> ids, int target, Progress progress) {
         this.prompt = prompt;
+        this.ids = ids;
         this.target = target;
         this.artistLimit = Math.max(3, target / 70);
         this.progress = progress;
@@ -44,7 +46,8 @@ final class PlaylistMaker {
         for (Map.Entry<String, Double> g : prompt.genres.entrySet()) {
             // Gather a little over the share, so other genres' shortfalls can be filled.
             int want = (int) Math.ceil(target * g.getValue() * 1.3);
-            fromPlaylists(g.getKey(), want);
+            fromFeatured(g.getKey(), want);
+            if (found.get(g.getKey()).size() < want) fromPlaylists(g.getKey(), want);
             if (found.get(g.getKey()).size() < want) fromAlbums(g.getKey(), want);
         }
         List<Track> result = new ArrayList<>(), spare = new ArrayList<>();
@@ -61,16 +64,87 @@ final class PlaylistMaker {
         return result.size() > target ? result.subList(0, target) : result;
     }
 
+    /** "Soul/Funk/R&B" is searched as a whole and as each of its parts. */
+    private static List<String> parts(String genre) {
+        List<String> parts = new ArrayList<>();
+        parts.add(genre);
+        if (genre.contains("/")) {
+            for (String part : genre.split("/")) if (!part.trim().isEmpty()) parts.add(part.trim());
+        }
+        return parts;
+    }
+
     private List<String> queries(String genre) {
         List<String> queries = new ArrayList<>();
-        for (int decade : prompt.decades) {
-            queries.add(genre + " " + Prompt.decadeName(decade));
+        for (String part : parts(genre)) {
+            for (int decade : prompt.decades) queries.add(part + " " + Prompt.decadeName(decade));
+            queries.add(part);
+            queries.add(part + " hits");
+            queries.add(part + " classics");
+            queries.add("best of " + part);
         }
-        queries.add(genre);
-        queries.add(genre + " hits");
-        queries.add(genre + " classics");
-        queries.add("best of " + genre);
         return queries;
+    }
+
+    /** Qobuz's own editorial picks for a ticked genre. Skipped if Qobuz refuses the call. */
+    private void fromFeatured(String genre, int want) throws InterruptedException {
+        String id = ids.get(genre);
+        if (id == null) return;
+        Set<String> visited = new HashSet<>();
+        try {
+            JSONObject reply = Api.call(false, "playlist/getFeatured", "type", "editor-picks",
+                    "genre_ids", id, "limit", "50");
+            JSONArray lists = items(reply, "playlists");
+            for (int i = 0; i < lists.length() && !done(genre, want); i++) {
+                readPlaylist(genre, lists.getJSONObject(i), visited);
+            }
+        } catch (InterruptedException | IllegalStateException e) {
+            throw e;
+        } catch (Exception e) {
+            progress.say("Featured playlists unavailable, searching instead...");
+        }
+        for (String type : new String[]{"best-sellers", "most-streamed", "press-awards"}) {
+            try {
+                for (int offset = 0; offset < 200 && !done(genre, want); offset += 50) {
+                    JSONObject reply = Api.call(false, "album/getFeatured", "type", type,
+                            "genre_ids", id, "limit", "50", "offset", String.valueOf(offset));
+                    JSONArray albums = items(reply, "albums");
+                    if (albums.length() == 0) break;
+                    for (int i = 0; i < albums.length() && !done(genre, want); i++) {
+                        readAlbum(genre, albums.getJSONObject(i));
+                    }
+                }
+            } catch (InterruptedException | IllegalStateException e) {
+                throw e;
+            } catch (Exception e) {
+                progress.say("Featured albums unavailable, searching instead...");
+            }
+        }
+    }
+
+    private void readPlaylist(String genre, JSONObject list, Set<String> visited) throws Exception {
+        String id = list.optString("id"), name = Prompt.plain(list.optString("name"));
+        if (!visited.add(id)) return;
+        boolean named = false;
+        for (String part : parts(genre)) named |= name.contains(Prompt.plain(part));
+        JSONObject full = Api.call(false, "playlist/get", "playlist_id", id,
+                "extra", "tracks", "limit", "500");
+        JSONArray tracks = items(full, "tracks");
+        for (int t = 0; t < tracks.length(); t++) {
+            JSONObject track = tracks.getJSONObject(t);
+            add(genre, track, track.optJSONObject("album"), named);
+        }
+        report(genre);
+    }
+
+    private void readAlbum(String genre, JSONObject album) throws Exception {
+        if (!inDecades(year(album)) || !genreMatches(album, genre)) return;
+        JSONObject full = Api.call(false, "album/get", "album_id", album.optString("id"));
+        JSONArray tracks = items(full, "tracks");
+        for (int t = 0; t < Math.min(6, tracks.length()); t++) {
+            add(genre, tracks.getJSONObject(t), full, true);
+        }
+        report(genre);
     }
 
     private void fromPlaylists(String genre, int want) throws Exception {
@@ -80,18 +154,7 @@ final class PlaylistMaker {
             JSONObject reply = Api.call(false, "playlist/search", "query", query, "limit", "25");
             JSONArray lists = items(reply, "playlists");
             for (int i = 0; i < lists.length() && !done(genre, want); i++) {
-                JSONObject list = lists.getJSONObject(i);
-                String id = list.optString("id"), name = Prompt.plain(list.optString("name"));
-                if (!visited.add(id)) continue;
-                boolean named = name.contains(Prompt.plain(genre));
-                JSONObject full = Api.call(false, "playlist/get", "playlist_id", id,
-                        "extra", "tracks", "limit", "500");
-                JSONArray tracks = items(full, "tracks");
-                for (int t = 0; t < tracks.length(); t++) {
-                    JSONObject track = tracks.getJSONObject(t);
-                    add(genre, track, track.optJSONObject("album"), named);
-                }
-                report(genre);
+                readPlaylist(genre, lists.getJSONObject(i), visited);
             }
         }
     }
@@ -104,14 +167,7 @@ final class PlaylistMaker {
                 JSONArray albums = items(reply, "albums");
                 if (albums.length() == 0) break;
                 for (int i = 0; i < albums.length() && !done(genre, want); i++) {
-                    JSONObject album = albums.getJSONObject(i);
-                    if (!inDecades(year(album)) || !genreMatches(album, genre)) continue;
-                    JSONObject full = Api.call(false, "album/get", "album_id", album.optString("id"));
-                    JSONArray tracks = items(full, "tracks");
-                    for (int t = 0; t < Math.min(6, tracks.length()); t++) {
-                        add(genre, tracks.getJSONObject(t), full, true);
-                    }
-                    report(genre);
+                    readAlbum(genre, albums.getJSONObject(i));
                 }
             }
         }
@@ -153,9 +209,18 @@ final class PlaylistMaker {
         return prompt.decades.isEmpty() || prompt.decades.contains(year / 10 * 10);
     }
 
-    private static boolean genreMatches(JSONObject album, String genre) {
+    /** A ticked genre matches by Qobuz id, including its sub-genres; typed ones by name. */
+    private boolean genreMatches(JSONObject album, String genre) {
         JSONObject g = album == null ? null : album.optJSONObject("genre");
-        return g != null && Prompt.plain(g.optString("name")).contains(Prompt.plain(genre));
+        if (g == null) return false;
+        String id = ids.get(genre);
+        if (id == null) return Prompt.plain(g.optString("name")).contains(Prompt.plain(genre));
+        if (id.equals(g.optString("id"))) return true;
+        JSONArray path = g.optJSONArray("path");
+        for (int i = 0; path != null && i < path.length(); i++) {
+            if (id.equals(path.optString(i))) return true;
+        }
+        return false;
     }
 
     /** trusted means the playlist's name or the album's genre already vouches for it. */

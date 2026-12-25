@@ -2,14 +2,22 @@ package app.morphe.extension.qobuzplaylists;
 
 import android.app.Activity;
 import android.os.Bundle;
+import android.view.View;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeSet;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -23,7 +31,11 @@ public final class PlaylistActivity extends Activity {
     private List<PlaylistMaker.Track> tracks;
     private String title;
     private int split;
-    private boolean busy;
+    private boolean busy, genresLoaded;
+    private final TreeSet<Integer> decades = new TreeSet<>();
+    private final Map<String, String> ticked = new LinkedHashMap<>(); // genre name to Qobuz id
+    private LinearLayout genreList;
+    private Button retry;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -33,8 +45,26 @@ public final class PlaylistActivity extends Activity {
         list.setPadding(48, 48, 48, 48);
         list.setKeepScreenOn(true);
 
+        heading(list, "Decades (none ticked means any)");
+        for (int decade = 2020; decade >= 1920; decade -= 10) {
+            final int value = decade;
+            CheckBox box = new CheckBox(this);
+            box.setText(decade + "s");
+            box.setOnCheckedChangeListener((view, on) -> {
+                if (on) decades.add(value);
+                else decades.remove(value);
+            });
+            list.addView(box);
+        }
+
+        heading(list, "Genres (+ shows sub-genres)");
+        genreList = new LinearLayout(this);
+        genreList.setOrientation(LinearLayout.VERTICAL);
+        list.addView(genreList);
+        retry = button(list, "Load genres", this::loadTopGenres);
+
         prompt = new EditText(this);
-        prompt.setHint("90s and 00s r&b 50%, hip-hop 30%, uk garage");
+        prompt.setHint("Extra styles, e.g. uk garage 30%");
         list.addView(prompt);
         Button splitButton = button(list, SPLITS[0], null);
         splitButton.setOnClickListener(v -> {
@@ -67,16 +97,105 @@ public final class PlaylistActivity extends Activity {
 
     private void say(String message) { runOnUiThread(() -> status.setText(message)); }
 
+    private void heading(LinearLayout list, String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(18);
+        t.setPadding(0, 32, 0, 8);
+        list.addView(t);
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (!genresLoaded && Api.ready()) loadTopGenres();
+    }
+
+    private void loadTopGenres() {
+        if (busy || genresLoaded) return;
+        run(() -> {
+            List<String[]> genres = fetchGenres(null);
+            runOnUiThread(() -> {
+                genresLoaded = !genres.isEmpty();
+                if (genresLoaded) retry.setVisibility(View.GONE);
+                for (String[] g : genres) genreRow(genreList, g[0], g[1], 0);
+            });
+            say(genres.isEmpty() ? "Qobuz returned no genres." : "Ready");
+        });
+    }
+
+    /** {name, id} pairs: the top level, or the sub-genres of one genre. */
+    private static List<String[]> fetchGenres(String parent) throws Exception {
+        JSONObject reply = parent == null
+                ? Api.call(false, "genre/list", "limit", "200")
+                : Api.call(false, "genre/list", "parent_id", parent, "limit", "200");
+        JSONObject box = reply.optJSONObject("genres");
+        JSONArray items = box == null ? null : box.optJSONArray("items");
+        List<String[]> genres = new ArrayList<>();
+        for (int i = 0; items != null && i < items.length(); i++) {
+            JSONObject g = items.getJSONObject(i);
+            genres.add(new String[]{g.optString("name"), g.optString("id")});
+        }
+        return genres;
+    }
+
+    private void genreRow(LinearLayout into, String name, String id, int depth) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(depth * 48, 0, 0, 0);
+        CheckBox box = new CheckBox(this);
+        box.setText(name);
+        box.setChecked(ticked.containsKey(name));
+        box.setOnCheckedChangeListener((view, on) -> {
+            if (on) ticked.put(name, id);
+            else ticked.remove(name);
+        });
+        LinearLayout children = new LinearLayout(this);
+        children.setOrientation(LinearLayout.VERTICAL);
+        children.setVisibility(View.GONE);
+        Button more = new Button(this);
+        more.setText("+");
+        more.setOnClickListener(v -> {
+            if (children.getChildCount() > 0) {
+                boolean show = children.getVisibility() != View.VISIBLE;
+                children.setVisibility(show ? View.VISIBLE : View.GONE);
+                more.setText(show ? "-" : "+");
+            } else if (!busy) {
+                run(() -> {
+                    List<String[]> subs = fetchGenres(id);
+                    runOnUiThread(() -> {
+                        for (String[] g : subs) genreRow(children, g[0], g[1], depth + 1);
+                        children.setVisibility(View.VISIBLE);
+                        more.setText("-");
+                        if (subs.isEmpty()) more.setVisibility(View.INVISIBLE);
+                    });
+                    say("Ready");
+                });
+            }
+        });
+        row.addView(box, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        row.addView(more);
+        into.addView(row);
+        into.addView(children);
+    }
+
     private void find() {
-        String text = prompt.getText().toString().trim();
-        Prompt parsed = Prompt.parse(text);
-        if (busy || parsed.genres.isEmpty()) {
-            if (!busy) status.setText("Name at least one genre.");
+        if (busy) return;
+        Prompt parsed = Prompt.parse(prompt.getText().toString().trim());
+        parsed.decades.addAll(decades);
+        for (String name : ticked.keySet()) parsed.genres.putIfAbsent(name, 0.0);
+        if (parsed.genres.isEmpty()) {
+            status.setText("Tick or type at least one genre.");
             return;
         }
-        title = text;
+        Prompt.normalise(parsed.genres);
+        List<String> label = new ArrayList<>();
+        for (int d : parsed.decades) label.add(Prompt.decadeName(d));
+        label.add(String.join(", ", parsed.genres.keySet()));
+        title = String.join(" ", label);
+        if (title.length() > 80) title = title.substring(0, 80);
         tracks = null;
-        PlaylistMaker m = maker = new PlaylistMaker(parsed, 1000, this::say);
+        PlaylistMaker m = maker =
+                new PlaylistMaker(parsed, new LinkedHashMap<>(ticked), 1000, this::say);
         run(() -> {
             List<PlaylistMaker.Track> result = m.collect();
             StringBuilder summary = new StringBuilder("Found " + result.size() + " songs.\n");

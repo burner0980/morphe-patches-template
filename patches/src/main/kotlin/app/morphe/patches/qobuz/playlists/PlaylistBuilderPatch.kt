@@ -35,6 +35,10 @@ private val playlistScreen = resourcePatch {
                 "name" to "app.morphe.extension.qobuzplaylists.PlaylistActivity",
                 "label" to "Qobuz Playlists",
                 "exported" to "true",
+                // Its own task, so the icon never just brings Qobuz to the front.
+                "taskAffinity" to "app.morphe.qobuzplaylists",
+                "launchMode" to "singleTask",
+                "configChanges" to "orientation|screenSize|screenLayout|smallestScreenSize",
                 "theme" to "@android:style/Theme.DeviceDefault.DayNight",
             )
             val filter = element("intent-filter")

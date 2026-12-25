@@ -1,8 +1,6 @@
 package app.morphe.extension.qobuzplaylists;
 
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeSet;
@@ -12,7 +10,7 @@ import java.util.regex.Pattern;
 /** Reads prompts such as "90s and 00s r&b 50%, hip-hop 30%, uk garage". No AI. */
 final class Prompt {
     final TreeSet<Integer> decades = new TreeSet<>();                  // 1990, 2000...
-    final Map<String, Double> genres = new LinkedHashMap<>();          // share of the whole, sums to 1
+    final Map<String, Double> genres = new LinkedHashMap<>();          // percent, then share after normalise
 
     private static final Pattern DECADE = Pattern.compile("\\b(?:(19|20)(\\d)0|(\\d)0)'?s\\b");
     private static final Pattern SHARE = Pattern.compile("(\\d{1,3})\\s*%");
@@ -32,31 +30,33 @@ final class Prompt {
         s = DECADE.matcher(s).replaceAll(" ");
         s = s.replaceAll("\\b(songs?|tracks?|music|playlists?|mix|from|the|some|of)\\b", " ");
 
-        List<String> names = new ArrayList<>();
-        List<Double> shares = new ArrayList<>();
         for (String part : s.split(",|\\+|;|\\band\\b")) {
             Matcher m = SHARE.matcher(part);
             double share = m.find() ? Double.parseDouble(m.group(1)) : 0;
             String name = SHARE.matcher(part).replaceAll(" ").replaceAll("\\s+", " ").trim();
-            if (name.isEmpty()) continue;
-            names.add(name);
-            shares.add(share);
+            if (!name.isEmpty()) p.genres.merge(name, share, Double::sum);
         }
+        return p;
+    }
+
+    /**
+     * Turns percentages into shares of the whole. Entries given as 0 (ticked, or typed
+     * without a %) split what is left equally.
+     */
+    static void normalise(Map<String, Double> genres) {
         double given = 0;
         int blank = 0;
-        for (double v : shares) {
+        for (double v : genres.values()) {
             given += v;
             if (v == 0) blank++;
         }
-        double each = blank == 0 ? 0 : given < 100 ? (100 - given) / blank : 100.0 / names.size();
+        double each = blank == 0 ? 0 : given < 100 ? (100 - given) / blank : 100.0 / genres.size();
         double total = 0;
-        for (int i = 0; i < names.size(); i++) {
-            double v = shares.get(i) == 0 ? each : shares.get(i);
-            p.genres.merge(names.get(i), v, Double::sum);
-            total += v;
+        for (Map.Entry<String, Double> e : genres.entrySet()) {
+            if (e.getValue() == 0) e.setValue(each);
+            total += e.getValue();
         }
-        for (Map.Entry<String, Double> e : p.genres.entrySet()) e.setValue(e.getValue() / total);
-        return p;
+        for (Map.Entry<String, Double> e : genres.entrySet()) e.setValue(e.getValue() / total);
     }
 
     static String decadeName(int decade) {
