@@ -67,6 +67,22 @@ final class Genres {
         return tree(all);
     }
 
+    /** Asks Qobuz about one genre, leaving out itself and anything above it. */
+    static List<Node> childrenOf(String id, java.util.Set<String> above) throws Exception {
+        JSONObject reply = Api.call(false, "genre/list", "parent_id", id, "limit", "500");
+        JSONObject box = reply.optJSONObject("genres");
+        JSONArray items = box == null ? null : box.optJSONArray("items");
+        List<Node> children = new ArrayList<>();
+        for (int i = 0; items != null && i < items.length(); i++) {
+            JSONObject g = items.getJSONObject(i);
+            String child = g.optString("id");
+            if (!child.equals(id) && !above.contains(child)) {
+                children.add(new Node(child, g.optString("name"), id));
+            }
+        }
+        return children;
+    }
+
     private static void fromServer(Map<String, Node> all, String parent, int depth,
             PlaylistMaker.Progress progress) throws Exception {
         JSONObject reply = parent == null
@@ -77,8 +93,12 @@ final class Genres {
         for (int i = 0; items != null && i < items.length(); i++) {
             JSONObject g = items.getJSONObject(i);
             String id = g.optString("id");
-            if (all.containsKey(id)) continue; // never follow a loop
+            boolean known = all.containsKey(id);
+            Node old = all.get(id);
+            // Never move a genre the server listed at the top, or follow a loop.
+            if (known && (parent == null || old.parent != null || depth == 0)) continue;
             put(all, id, g.optString("name"), parent);
+            if (known) continue;
             progress.say("Loading genres... " + all.size());
             if (depth < 4) fromServer(all, id, depth + 1, progress);
         }

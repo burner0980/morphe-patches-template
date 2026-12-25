@@ -115,9 +115,25 @@ public final class PlaylistActivity extends Activity {
         if (!genresLoaded && Api.ready()) loadGenres();
     }
 
+    private final Map<Genres.Node, Genres.Node> parents = new java.util.HashMap<>();
+    private final java.util.Set<String> topIds = new java.util.HashSet<>();
+
+    private void remember(Genres.Node genre) {
+        for (Genres.Node child : genre.children) {
+            parents.put(child, genre);
+            remember(child);
+        }
+    }
+
     private void showGenres(List<Genres.Node> top) {
         genreList.removeAllViews();
-        for (Genres.Node g : top) genreRow(genreList, g, 0);
+        parents.clear();
+        topIds.clear();
+        for (Genres.Node g : top) {
+            topIds.add(g.id);
+            remember(g);
+            genreRow(genreList, g, 0);
+        }
     }
 
     private void genreSay(String message) { runOnUiThread(() -> genreStatus.setText(message)); }
@@ -173,7 +189,7 @@ public final class PlaylistActivity extends Activity {
         });
         row.addView(box, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         into.addView(row);
-        if (genre.children.isEmpty()) return;
+        if (genre.id == null) return; // the basic list has nothing to open
 
         LinearLayout children = new LinearLayout(this);
         children.setOrientation(LinearLayout.VERTICAL);
@@ -185,9 +201,46 @@ public final class PlaylistActivity extends Activity {
             boolean show = children.getVisibility() != View.VISIBLE;
             children.setVisibility(show ? View.VISIBLE : View.GONE);
             more.setText(show ? "-" : "+");
+            if (show && children.getChildCount() == 1 && "failed".equals(children.getChildAt(0).getTag())) {
+                children.removeAllViews();
+            }
+            if (show && children.getChildCount() == 0) openEmpty(genre, children, depth + 1);
         });
         row.addView(more);
         into.addView(children);
+    }
+
+    /** Nothing came with the full list, so ask about this genre and say what was found. */
+    private void openEmpty(Genres.Node genre, LinearLayout children, int depth) {
+        TextView note = new TextView(this);
+        note.setPadding(depth * 48, 8, 0, 8);
+        note.setText("Checking with Qobuz...");
+        children.addView(note);
+        java.util.Set<String> above = new java.util.HashSet<>(topIds);
+        for (Genres.Node p = genre; p != null; p = parents.get(p)) above.add(p.id);
+        new Thread(() -> {
+            try {
+                List<Genres.Node> found = Genres.childrenOf(genre.id, above);
+                runOnUiThread(() -> {
+                    if (found.isEmpty()) {
+                        note.setText("Qobuz lists no sub-genres for " + genre.name + ".");
+                        return;
+                    }
+                    children.removeAllViews();
+                    for (Genres.Node child : found) {
+                        genre.children.add(child);
+                        parents.put(child, genre);
+                        genreRow(children, child, depth);
+                    }
+                });
+            } catch (Throwable e) {
+                runOnUiThread(() -> {
+                    note.setText("Could not check: " + e.getMessage()
+                            + "\nTap - then + to try again.");
+                    note.setTag("failed");
+                });
+            }
+        }).start();
     }
 
     private void find() {
