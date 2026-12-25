@@ -25,6 +25,7 @@ final class Mixer implements Runnable {
     private long endMs, leadMs, tailFrom, fadeMs, fadeFor, faded, lastTick, fadeStarted;
     private boolean nudged, stopped;
     private int errors, skips;
+    private final AutoFill autoFill = new AutoFill();
     private boolean rescued, retried; // safety net used during this change
     private final Levels levels;
     private boolean levelled;     // we have changed the main player's volume
@@ -88,6 +89,7 @@ final class Mixer implements Runnable {
         long position = Qobuz.position(a), duration = Qobuz.duration(a);
         boolean playing = Qobuz.state(a) == 3 && Qobuz.playWhenReady(a);
         if (playing && position > 10_000) history.add(Qobuz.track(item));
+        if (playing) autoFill.update(a, item, settings.autoFill());
         if (!settings.crossfade() || duration < 90_000) { reset(); currentId = id; return; }
         long remaining = (endMs > 0 ? endMs : duration) - position;
         if (state != State.IDLE && duration - position > startAt(duration) + 40_000) { reset(); currentId = id; return; }
@@ -147,7 +149,8 @@ final class Mixer implements Runnable {
     private void arrived(Object item) {
         level(item);
         boolean automatic = SystemClock.elapsedRealtime() - DjBridge.automaticAt < 3000;
-        DjLog.i("now playing " + Qobuz.name(item) + (automatic ? "" : " (chosen by you)"));
+        DjLog.i("now playing " + Qobuz.name(item) + (automatic ? "" : " (chosen by you)")
+                + " [queue type " + Qobuz.extra(item, "CONTAINER_TYPE") + "]");
         if (!settings.noRepeats() || !automatic || Qobuz.repeatMode(a) != 0
                 || !history.contains(Qobuz.track(item))) {
             skips = 0;

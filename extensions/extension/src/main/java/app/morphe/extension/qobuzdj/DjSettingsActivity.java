@@ -32,6 +32,7 @@ public final class DjSettingsActivity extends Activity {
         toggle("bassSwap", "Bass swap");
         toggle("phrases", "Start blends on a phrase");
         toggle("levelling", "Volume levelling (turns loud songs down)");
+        toggle("autoFill", "Add similar songs when a single-song queue ends");
         toggle("trim", "Trim silence and reverb tails");
         toggle("noRepeats", "Skip songs already played this session");
         fadeSlider();

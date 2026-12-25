@@ -18,5 +18,6 @@ final class DjSettings {
     boolean bars() { return p.getBoolean("useBars", true); }
     boolean levelling() { return p.getBoolean("levelling", true); }
     boolean phrases() { return p.getBoolean("phrases", true); }
+    boolean autoFill() { return p.getBoolean("autoFill", true); }
     int fadeSeconds() { return p.getInt("fadeSeconds", 8); }
 }

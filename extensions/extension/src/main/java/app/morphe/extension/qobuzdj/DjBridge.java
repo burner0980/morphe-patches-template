@@ -53,6 +53,10 @@ public final class DjBridge {
         return reason;
     }
 
+    public static void onQueueController(Object controller) { AutoFill.controller = controller; }
+
+    public static void onPlaybackSettings(Object store) { AutoFill.settings = store; }
+
     public static void onSink(Object sink) {
         Tap tap = new Tap();
         tap.deck = buildingDeck;

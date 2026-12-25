@@ -110,6 +110,14 @@ final class Qobuz {
         return track != null ? track.toString() : id(item);
     }
 
+    /** Qobuz's details on a queue item, e.g. "PLAYLIST_ID". Null if absent. */
+    static String extra(Object item, String key) {
+        Object metadata = item == null ? null : field(item, "d");
+        Object bundle = metadata == null ? null : field(metadata, "K");
+        Object value = bundle == null ? null : ((android.os.Bundle) bundle).get("com.qobuz.mobile." + key);
+        return value == null ? null : value.toString();
+    }
+
     static String name(Object item) {
         Object metadata = item == null ? null : field(item, "d");
         return metadata == null ? "nothing" : "'" + field(metadata, "a") + "' / " + field(metadata, "b");

@@ -35,6 +35,12 @@ private object TrackTransition : Fingerprint(
     definingClass = "Lwa4;", name = "q", returnType = "V", parameters = listOf("I", "Lfka;"),
 )
 
+/** Qobuz's MediaQueueController, which can switch autoplay on. */
+private object QueueControllerInit : Fingerprint(definingClass = "Lwqa;", name = "<init>")
+
+/** Qobuz's playback settings, which hold the user's autoplay choice. */
+private object PlaybackSettingsInit : Fingerprint(definingClass = "Lu7g;", name = "<init>")
+
 /** Media3 DefaultAudioSink constructor. */
 private object SinkInit : Fingerprint(definingClass = "Llr4;", name = "<init>")
 
@@ -98,6 +104,8 @@ val aiDjPatch = bytecodePatch(
         }
         afterSuper(LocalPlayerInit, "p1", "onPlayer")
         afterSuper(SinkInit, "p0", "onSink")
+        afterSuper(QueueControllerInit, "p0", "onQueueController")
+        afterSuper(PlaybackSettingsInit, "p0", "onPlaybackSettings")
 
         TrackTransition.method.addInstructions(
             0, "invoke-static { p1 }, $BRIDGE->transitionReason(I)I\nmove-result p1",
