@@ -31,7 +31,8 @@ final class PlaylistMaker {
     private final Set<String> seen = new HashSet<>();
     private final Map<String, Integer> perArtist = new HashMap<>();
     private final Map<String, List<Track>> found = new LinkedHashMap<>();
-    private int total;
+    private final Set<String> musicBrainz = new HashSet<>(); // genres to look up there
+    private int total, matched, unmatched;
 
     PlaylistMaker(Prompt prompt, Map<String, String> ids, int target, Progress progress) {
         this.prompt = prompt;
@@ -41,12 +42,21 @@ final class PlaylistMaker {
         this.progress = progress;
     }
 
+    /** These genres are found through MusicBrainz tags first. */
+    void useMusicBrainz(Set<String> genres) { musicBrainz.addAll(genres); }
+
+    String sources() {
+        return musicBrainz.isEmpty() ? "" : matched + " songs matched through MusicBrainz, "
+                + (total - matched) + " from Qobuz. " + unmatched + " had no exact match.";
+    }
+
     List<Track> collect() throws Exception {
         for (String genre : prompt.genres.keySet()) found.put(genre, new ArrayList<>());
         for (Map.Entry<String, Double> g : prompt.genres.entrySet()) {
             // Gather a little over the share, so other genres' shortfalls can be filled.
             int want = (int) Math.ceil(target * g.getValue() * 1.3);
-            fromFeatured(g.getKey(), want);
+            if (musicBrainz.contains(g.getKey())) fromMusicBrainz(g.getKey(), want);
+            if (found.get(g.getKey()).size() < want) fromFeatured(g.getKey(), want);
             if (found.get(g.getKey()).size() < want) fromPlaylists(g.getKey(), want);
             if (found.get(g.getKey()).size() < want) fromAlbums(g.getKey(), want);
         }
@@ -62,6 +72,101 @@ final class PlaylistMaker {
         while (result.size() < target && !spare.isEmpty()) result.add(spare.remove(spare.size() - 1));
         Collections.shuffle(result);
         return result.size() > target ? result.subList(0, target) : result;
+    }
+
+    /** Tagged recordings first, then tagged artists. Failures fall back to Qobuz alone. */
+    private void fromMusicBrainz(String genre, int want) throws InterruptedException {
+        String tag = genre.toLowerCase(java.util.Locale.ROOT);
+        try {
+            List<int[]> ranges = new ArrayList<>();
+            for (int decade : prompt.decades) ranges.add(new int[]{decade, decade + 9});
+            if (ranges.isEmpty()) ranges.add(null);
+            for (int offset = 0; offset < 1500 && !done(genre, want); offset += 100) {
+                int seenNow = 0;
+                for (int[] years : ranges) {
+                    JSONObject reply = MusicBrainz.search("recording", tag, years, offset);
+                    JSONArray recordings = reply.optJSONArray("recordings");
+                    for (int i = 0; recordings != null && i < recordings.length() && !done(genre, want); i++) {
+                        seenNow++;
+                        matchRecording(genre, recordings.getJSONObject(i));
+                    }
+                }
+                if (seenNow == 0) break;
+            }
+            for (int offset = 0; offset < 300 && !done(genre, want); offset += 100) {
+                JSONArray artists = MusicBrainz.search("artist", tag, null, offset).optJSONArray("artists");
+                if (artists == null || artists.length() == 0) break;
+                for (int i = 0; i < artists.length() && !done(genre, want); i++) {
+                    matchArtist(genre, artists.getJSONObject(i).optString("name"));
+                }
+            }
+        } catch (InterruptedException | IllegalStateException e) {
+            throw e;
+        } catch (Exception e) {
+            progress.say("MusicBrainz unavailable (" + e.getMessage() + "), using Qobuz...");
+        }
+    }
+
+    private void matchRecording(String genre, JSONObject recording) throws Exception {
+        String title = recording.optString("title"), date = recording.optString("first-release-date");
+        JSONArray credit = recording.optJSONArray("artist-credit");
+        if (recording.optBoolean("video", false) || credit == null || credit.length() == 0) return;
+        StringBuilder full = new StringBuilder();
+        String lead = "";
+        for (int i = 0; i < credit.length(); i++) {
+            JSONObject part = credit.getJSONObject(i);
+            full.append(part.optString("name")).append(part.optString("joinphrase"));
+            if (i == 0) lead = part.optString("name");
+        }
+        int year = 0;
+        if (date.length() >= 4 && date.substring(0, 4).matches("\\d{4}")) {
+            year = Integer.parseInt(date.substring(0, 4));
+        }
+        if (!inDecades(year)) return;
+        List<String> credits = new ArrayList<>();
+        credits.add(full.toString());
+        credits.add(lead);
+        JSONArray tracks = items(Api.call(false, "catalog/search", "query", lead + " " + title,
+                "type", "tracks", "limit", "15"), "tracks");
+        for (int t = 0; t < tracks.length(); t++) {
+            JSONObject track = tracks.getJSONObject(t);
+            String artist = artistOf(track, track.optJSONObject("album"));
+            if (!track.optBoolean("streamable", true) || !Match.same(credits, title, artist,
+                    track.optString("title"), track.optString("version"))) continue;
+            // MusicBrainz's first release date beats a reissue's date.
+            if (accept(genre, track, artist, year > 0 ? year : year(track.optJSONObject("album")))) {
+                matched++;
+                report(genre);
+            }
+            return;
+        }
+        unmatched++;
+    }
+
+    /** A tagged artist's songs: only tracks credited to exactly that name. */
+    private void matchArtist(String genre, String name) throws Exception {
+        String wanted = Match.plain(name);
+        if (wanted.isEmpty()) return;
+        JSONArray tracks = items(Api.call(false, "catalog/search", "query", name,
+                "type", "tracks", "limit", "50"), "tracks");
+        for (int t = 0, added = 0; t < tracks.length() && added < 5; t++) {
+            JSONObject track = tracks.getJSONObject(t);
+            JSONObject album = track.optJSONObject("album");
+            String artist = artistOf(track, album);
+            if (!track.optBoolean("streamable", true) || !wanted.equals(Match.plain(artist))
+                    || !inDecades(year(album))) continue;
+            if (accept(genre, track, artist, year(album))) {
+                added++;
+                matched++;
+            }
+        }
+        report(genre);
+    }
+
+    private static String artistOf(JSONObject track, JSONObject album) {
+        JSONObject performer = track.optJSONObject("performer");
+        if (performer == null && album != null) performer = album.optJSONObject("artist");
+        return performer == null ? "" : performer.optString("name");
     }
 
     /** "Soul/Funk/R&B" is searched as a whole and as each of its parts. */
@@ -227,23 +332,25 @@ final class PlaylistMaker {
     private void add(String genre, JSONObject track, JSONObject album, boolean trusted) {
         if (!track.optBoolean("streamable", true) || (!trusted && !genreMatches(album, genre))) return;
         int year = year(album);
-        if (!inDecades(year)) return;
-        JSONObject performer = track.optJSONObject("performer");
-        if (performer == null && album != null) performer = album.optJSONObject("artist");
-        String artist = performer == null ? "" : performer.optString("name");
+        if (inDecades(year)) accept(genre, track, artistOf(track, album), year);
+    }
+
+    /** Adds unless it is a duplicate or that artist already has enough. */
+    private boolean accept(String genre, JSONObject track, String artist, int year) {
         String id = track.optString("id"), isrc = track.optString("isrc");
         String song = Prompt.songKey(artist, track.optString("title"));
         if (id.isEmpty() || seen.contains(id) || seen.contains(song)
-                || (!isrc.isEmpty() && seen.contains(isrc))) return;
+                || (!isrc.isEmpty() && seen.contains(isrc))) return false;
         String artistKey = Prompt.plain(artist);
         int count = perArtist.containsKey(artistKey) ? perArtist.get(artistKey) : 0;
-        if (count >= artistLimit) return;
+        if (count >= artistLimit) return false;
         perArtist.put(artistKey, count + 1);
         seen.add(id);
         seen.add(song);
         if (!isrc.isEmpty()) seen.add(isrc);
         found.get(genre).add(new Track(id, genre, year / 10 * 10));
         total++;
+        return true;
     }
 
     /** split: 0 one playlist, 1 by decade, 2 by genre, 3 both. */

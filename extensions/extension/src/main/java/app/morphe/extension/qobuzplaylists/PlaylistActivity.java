@@ -29,6 +29,9 @@ public final class PlaylistActivity extends Activity {
     private String title;
     private int split;
     private boolean busy, genresLoaded, genresLoading;
+    private final java.util.LinkedHashSet<String> brainz = new java.util.LinkedHashSet<>();
+    private List<String> brainzGenres;
+    private LinearLayout brainzList;
     private TextView genreStatus;
     private final TreeSet<Integer> decades = new TreeSet<>();
     private final Map<String, String> ticked = new LinkedHashMap<>(); // genre name to Qobuz id
@@ -67,6 +70,16 @@ public final class PlaylistActivity extends Activity {
         list.addView(genreList);
         showGenres(Genres.basic());
         genreStatus.setText("Basic list shown.");
+
+        heading(list, "MusicBrainz genres (thousands of styles)");
+        EditText filter = new EditText(this);
+        filter.setHint("Search, e.g. garage");
+        list.addView(filter);
+        brainzList = new LinearLayout(this);
+        brainzList.setOrientation(LinearLayout.VERTICAL);
+        button(list, "Search MusicBrainz genres",
+                () -> searchBrainz(filter.getText().toString().trim().toLowerCase(java.util.Locale.ROOT)));
+        list.addView(brainzList);
 
         prompt = new EditText(this);
         prompt.setHint("Extra styles, e.g. uk garage 30%");
@@ -123,6 +136,58 @@ public final class PlaylistActivity extends Activity {
             parents.put(child, genre);
             remember(child);
         }
+    }
+
+    private void searchBrainz(String text) {
+        if (brainzGenres != null) {
+            showBrainz(text);
+            return;
+        }
+        brainzList.removeAllViews();
+        note(brainzList, "Loading from MusicBrainz...");
+        new Thread(() -> {
+            try {
+                List<String> names = MusicBrainz.genres();
+                runOnUiThread(() -> {
+                    brainzGenres = names;
+                    showBrainz(text);
+                });
+            } catch (Throwable e) {
+                runOnUiThread(() -> {
+                    brainzList.removeAllViews();
+                    note(brainzList, "Could not load: " + e.getMessage());
+                });
+            }
+        }).start();
+    }
+
+    /** Ticked genres stay on show, followed by up to 40 that match the search. */
+    private void showBrainz(String text) {
+        brainzList.removeAllViews();
+        List<String> shown = new ArrayList<>(brainz);
+        int matches = 0;
+        for (String name : brainzGenres) {
+            if (text.isEmpty() || !name.contains(text) || brainz.contains(name)) continue;
+            if (++matches <= 40) shown.add(name);
+        }
+        for (String name : shown) {
+            CheckBox box = new CheckBox(this);
+            box.setText(name);
+            box.setChecked(brainz.contains(name));
+            box.setOnCheckedChangeListener((view, on) -> {
+                if (on) brainz.add(name);
+                else brainz.remove(name);
+            });
+            brainzList.addView(box);
+        }
+        note(brainzList, matches > 40 ? (matches - 40) + " more: type more to narrow them."
+                : matches == 0 ? brainzGenres.size() + " genres available. Type part of a name." : "");
+    }
+
+    private void note(LinearLayout into, String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        into.addView(t);
     }
 
     private void showGenres(List<Genres.Node> top) {
@@ -247,6 +312,10 @@ public final class PlaylistActivity extends Activity {
         if (busy) return;
         Prompt parsed = Prompt.parse(prompt.getText().toString().trim());
         parsed.decades.addAll(decades);
+        // Typed styles and ticked MusicBrainz genres are both looked up there.
+        java.util.Set<String> lookUp = new java.util.HashSet<>(parsed.genres.keySet());
+        lookUp.addAll(brainz);
+        for (String name : brainz) parsed.genres.putIfAbsent(name, 0.0);
         for (String name : ticked.keySet()) parsed.genres.putIfAbsent(name, 0.0);
         if (parsed.genres.isEmpty()) {
             status.setText("Tick or type at least one genre.");
@@ -261,9 +330,10 @@ public final class PlaylistActivity extends Activity {
         tracks = null;
         PlaylistMaker m = maker =
                 new PlaylistMaker(parsed, new LinkedHashMap<>(ticked), 1000, this::say);
+        m.useMusicBrainz(lookUp);
         run(() -> {
             List<PlaylistMaker.Track> result = m.collect();
-            StringBuilder summary = new StringBuilder("Found " + result.size() + " songs.\n");
+            StringBuilder summary = new StringBuilder("Found " + result.size() + " songs.\n" + m.sources() + "\n");
             for (Map.Entry<String, List<PlaylistMaker.Track>> g
                     : PlaylistMaker.group(result, 3, title).entrySet()) {
                 summary.append('\n').append(g.getKey()).append(": ").append(g.getValue().size());

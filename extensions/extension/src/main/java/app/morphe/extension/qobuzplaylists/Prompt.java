@@ -63,9 +63,7 @@ final class Prompt {
         return decade >= 2000 ? decade + "s" : (decade % 100) + "s";
     }
 
-    static String plain(String s) {
-        return s.toLowerCase(Locale.ROOT).replace("&", "and").replaceAll("[^\\p{L}\\p{N}]", "");
-    }
+    static String plain(String s) { return Match.plain(s); }
 
     /** Same song from a remaster, radio edit or compilation gives the same key. */
     static String songKey(String artist, String title) {
