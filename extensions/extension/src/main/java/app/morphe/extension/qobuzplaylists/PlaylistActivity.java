@@ -28,7 +28,8 @@ public final class PlaylistActivity extends Activity {
     private List<PlaylistMaker.Track> tracks;
     private String title;
     private int split;
-    private boolean busy, genresLoaded;
+    private boolean busy, genresLoaded, genresLoading;
+    private TextView genreStatus;
     private final TreeSet<Integer> decades = new TreeSet<>();
     private final Map<String, String> ticked = new LinkedHashMap<>(); // genre name to Qobuz id
     private LinearLayout genreList;
@@ -55,10 +56,17 @@ public final class PlaylistActivity extends Activity {
         }
 
         heading(list, "Genres (+ shows sub-genres)");
+        // Messages about genres go here, where they can be seen.
+        retry = button(list, "Load all genres and sub-genres", this::loadGenres);
+        genreStatus = new TextView(this);
+        genreStatus.setTextSize(14);
+        genreStatus.setTextIsSelectable(true);
+        list.addView(genreStatus);
         genreList = new LinearLayout(this);
         genreList.setOrientation(LinearLayout.VERTICAL);
         list.addView(genreList);
-        retry = button(list, "Load genres", this::loadTopGenres);
+        showGenres(Genres.basic());
+        genreStatus.setText("Basic list shown.");
 
         prompt = new EditText(this);
         prompt.setHint("Extra styles, e.g. uk garage 30%");
@@ -104,20 +112,51 @@ public final class PlaylistActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        if (!genresLoaded && Api.ready()) loadTopGenres();
+        if (!genresLoaded && Api.ready()) loadGenres();
     }
 
-    private void loadTopGenres() {
-        if (busy || genresLoaded) return;
-        run(() -> {
-            List<Genres.Node> top = Genres.load(this, this::say);
-            runOnUiThread(() -> {
-                genresLoaded = !top.isEmpty();
-                if (genresLoaded) retry.setVisibility(View.GONE);
-                for (Genres.Node g : top) genreRow(genreList, g, 0);
-            });
-            say(top.isEmpty() ? "Qobuz returned no genres." : "Ready");
-        });
+    private void showGenres(List<Genres.Node> top) {
+        genreList.removeAllViews();
+        for (Genres.Node g : top) genreRow(genreList, g, 0);
+    }
+
+    private void genreSay(String message) { runOnUiThread(() -> genreStatus.setText(message)); }
+
+    /** Phone's copy first, then the server's. Always says what happened. */
+    private void loadGenres() {
+        if (genresLoading) {
+            genreStatus.setText("Still loading, please wait...");
+            return;
+        }
+        genresLoading = true;
+        genreStatus.setText("Loading genres...");
+        new Thread(() -> {
+            String phone = "none found";
+            try {
+                List<Genres.Node> saved = Genres.onPhone(this);
+                if (!saved.isEmpty()) {
+                    phone = saved.size() + " top-level";
+                    runOnUiThread(() -> showGenres(saved));
+                }
+                List<Genres.Node> top = Genres.complete(this, this::genreSay);
+                if (top.isEmpty()) {
+                    genreSay("Qobuz returned no genres. Copy on phone: " + phone);
+                } else {
+                    runOnUiThread(() -> {
+                        genresLoaded = true;
+                        showGenres(top);
+                        retry.setVisibility(View.GONE);
+                        genreStatus.setText("All genres loaded.");
+                    });
+                }
+            } catch (Throwable e) { // show everything: a silent failure is no use
+                genreSay("Could not load the full list.\n" + e
+                        + "\nSign-in found: " + (Api.ready() ? "yes" : "no")
+                        + "\nCopy on phone: " + phone);
+            } finally {
+                runOnUiThread(() -> genresLoading = false);
+            }
+        }).start();
     }
 
     /** One genre. Those with sub-genres get a button that opens and closes them. */

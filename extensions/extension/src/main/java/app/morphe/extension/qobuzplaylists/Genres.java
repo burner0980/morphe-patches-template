@@ -42,16 +42,28 @@ final class Genres {
         return top;
     }
 
-    static List<Node> load(Context context, PlaylistMaker.Progress progress) throws Exception {
+    /** Shown at once, so there is always something to tick. These are matched by name. */
+    private static final String[] BASIC = {"Pop/Rock", "Jazz", "Classical", "Electronic",
+            "Hip-Hop/Rap", "Soul/Funk/R&B", "Blues/Country/Folk", "World", "Soundtracks"};
+
+    static List<Node> basic() {
+        List<Node> top = new ArrayList<>();
+        for (String name : BASIC) top.add(new Node(null, name, null));
+        return top;
+    }
+
+    /** The genre table Qobuz keeps on the phone. Needs no sign-in or network. */
+    static List<Node> onPhone(Context context) {
         Map<String, Node> all = new LinkedHashMap<>();
-        Exception refused = null;
-        try {
-            fromServer(all, null, 0, progress);
-        } catch (Exception e) {
-            refused = e;
-        }
         fromPhone(context, all);
-        if (all.isEmpty() && refused != null) throw refused;
+        return tree(all);
+    }
+
+    /** The server's tree, merged with the phone's. */
+    static List<Node> complete(Context context, PlaylistMaker.Progress progress) throws Exception {
+        Map<String, Node> all = new LinkedHashMap<>();
+        fromServer(all, null, 0, progress);
+        fromPhone(context, all);
         return tree(all);
     }
 
@@ -80,7 +92,7 @@ final class Genres {
                     context.getDatabasePath(name).getPath(), null, SQLiteDatabase.OPEN_READONLY);
                  Cursor c = db.rawQuery("SELECT id, name, parent_id FROM genre", null)) {
                 while (c.moveToNext()) put(all, c.getString(0), c.getString(1), c.getString(2));
-            } catch (RuntimeException e) {
+            } catch (Exception e) {
                 Log.i("QobuzPlaylists", "no genre table in " + name);
             }
         }
