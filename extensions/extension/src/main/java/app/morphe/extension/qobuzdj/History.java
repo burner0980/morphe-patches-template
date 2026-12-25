@@ -24,6 +24,20 @@ final class History {
         }
     }
 
+    /** Songs the DJ has already had to skip: skipped again however they come back. */
+    boolean wasSkipped(String track) {
+        load();
+        return ("\n" + store.getString("skipped", "") + "\n").contains("\n" + track + "\n");
+    }
+
+    void markSkipped(String track) {
+        if (!wasSkipped(track)) {
+            String old = System.currentTimeMillis() - store.getLong("seen", 0) > SESSION_GAP_MS
+                    ? "" : store.getString("skipped", "");
+            store.edit().putString("skipped", old + "\n" + track).apply();
+        }
+    }
+
     boolean contains(String track) {
         load(); // the settings screen can clear it
         return played.contains(track);

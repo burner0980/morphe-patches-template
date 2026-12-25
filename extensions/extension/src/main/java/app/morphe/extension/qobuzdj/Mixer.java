@@ -25,6 +25,9 @@ final class Mixer implements Runnable {
     private long endMs, leadMs, tailFrom, fadeMs, fadeFor, faded, lastTick, fadeStarted;
     private boolean nudged, stopped;
     private int errors, skips;
+    private String skipping;  // id of a repeat waiting to be skipped
+    private long skippingSince;
+    private float heldVolume; // the volume to restore if it cannot be skipped
     private final AutoFill autoFill = new AutoFill();
     private boolean rescued, retried; // safety net used during this change
     private final Levels levels;
@@ -50,6 +53,7 @@ final class Mixer implements Runnable {
     void stop() {
         stopped = true;
         handler.removeCallbacks(this);
+        stopSkipping();
         reset();
     }
 
@@ -80,9 +84,14 @@ final class Mixer implements Runnable {
         String id = Qobuz.id(item);
         if (id == null || !id.equals(currentId)) {
             reset();
+            stopSkipping();
             if (id != null && Qobuz.name(item).startsWith("'null'")) return; // still loading
             currentId = id;
             if (id != null) arrived(item);
+            return;
+        }
+        if (skipping != null) {
+            skipWhenPossible();
             return;
         }
         // A song counts as played after ten seconds.
@@ -151,19 +160,48 @@ final class Mixer implements Runnable {
         boolean automatic = SystemClock.elapsedRealtime() - DjBridge.automaticAt < 3000;
         DjLog.i("now playing " + Qobuz.name(item) + (automatic ? "" : " (chosen by you)")
                 + " [queue type " + Qobuz.extra(item, "CONTAINER_TYPE") + "]");
-        if (!settings.noRepeats() || !automatic || Qobuz.repeatMode(a) != 0
-                || !history.contains(Qobuz.track(item))) {
+        String track = Qobuz.track(item);
+        // A song already skipped once is skipped again, however Qobuz brings it back.
+        if (!settings.noRepeats() || Qobuz.repeatMode(a) != 0 || !history.contains(track)
+                || (!automatic && !history.wasSkipped(track))) {
             skips = 0;
             return;
         }
-        if (skips >= 25 || Qobuz.upcoming(a) == null) {
-            DjLog.i("already played, but nothing to skip to");
+        if (skips >= 25) {
+            DjLog.i("25 repeats in a row: letting this one play");
             return;
         }
-        skips++;
-        DjLog.i("already played this session: next");
-        currentId = null;
-        Qobuz.next(a);
+        history.markSkipped(track);
+        DjLog.i("already played this session: skipping");
+        skipping = Qobuz.id(item);
+        skippingSince = SystemClock.elapsedRealtime();
+        heldVolume = Qobuz.volume(a);
+        Qobuz.setVolume(a, 0); // silent while waiting
+        skipWhenPossible();
+    }
+
+    /** Just after a skip Qobuz may not have loaded the following song, so keep trying. */
+    private void skipWhenPossible() {
+        if (!skipping.equals(Qobuz.id(Qobuz.currentItem(a)))) {
+            stopSkipping();
+            return;
+        }
+        if (Qobuz.upcoming(a) != null) {
+            skips++;
+            stopSkipping();
+            currentId = null;
+            Qobuz.next(a);
+        } else if (SystemClock.elapsedRealtime() - skippingSince > 15_000) {
+            DjLog.i("nothing to skip to after 15 s: playing it");
+            stopSkipping();
+            Qobuz.seek(a, 0);
+        }
+    }
+
+    private void stopSkipping() {
+        if (skipping == null) return;
+        skipping = null;
+        Qobuz.setVolume(a, heldVolume);
     }
 
     private float gainOf(Object item) {

@@ -38,7 +38,7 @@ public final class DjSettingsActivity extends Activity {
         fadeSlider();
 
         button("Forget played songs", () -> getSharedPreferences("qobuz_dj_session", MODE_PRIVATE)
-                .edit().putString("played", "").apply());
+                .edit().putString("played", "").putString("skipped", "").apply());
 
         TextView log = new TextView(this);
         log.setTextSize(11);
