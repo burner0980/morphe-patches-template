@@ -10,9 +10,6 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-import org.json.JSONArray;
-import org.json.JSONObject;
-
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -113,68 +110,44 @@ public final class PlaylistActivity extends Activity {
     private void loadTopGenres() {
         if (busy || genresLoaded) return;
         run(() -> {
-            List<String[]> genres = fetchGenres(null);
+            List<Genres.Node> top = Genres.load(this, this::say);
             runOnUiThread(() -> {
-                genresLoaded = !genres.isEmpty();
+                genresLoaded = !top.isEmpty();
                 if (genresLoaded) retry.setVisibility(View.GONE);
-                for (String[] g : genres) genreRow(genreList, g[0], g[1], 0);
+                for (Genres.Node g : top) genreRow(genreList, g, 0);
             });
-            say(genres.isEmpty() ? "Qobuz returned no genres." : "Ready");
+            say(top.isEmpty() ? "Qobuz returned no genres." : "Ready");
         });
     }
 
-    /** {name, id} pairs: the top level, or the sub-genres of one genre. */
-    private static List<String[]> fetchGenres(String parent) throws Exception {
-        JSONObject reply = parent == null
-                ? Api.call(false, "genre/list", "limit", "200")
-                : Api.call(false, "genre/list", "parent_id", parent, "limit", "200");
-        JSONObject box = reply.optJSONObject("genres");
-        JSONArray items = box == null ? null : box.optJSONArray("items");
-        List<String[]> genres = new ArrayList<>();
-        for (int i = 0; items != null && i < items.length(); i++) {
-            JSONObject g = items.getJSONObject(i);
-            genres.add(new String[]{g.optString("name"), g.optString("id")});
-        }
-        return genres;
-    }
-
-    private void genreRow(LinearLayout into, String name, String id, int depth) {
+    /** One genre. Those with sub-genres get a button that opens and closes them. */
+    private void genreRow(LinearLayout into, Genres.Node genre, int depth) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setPadding(depth * 48, 0, 0, 0);
         CheckBox box = new CheckBox(this);
-        box.setText(name);
-        box.setChecked(ticked.containsKey(name));
+        box.setText(genre.name);
+        box.setChecked(ticked.containsKey(genre.name));
         box.setOnCheckedChangeListener((view, on) -> {
-            if (on) ticked.put(name, id);
-            else ticked.remove(name);
+            if (on) ticked.put(genre.name, genre.id);
+            else ticked.remove(genre.name);
         });
+        row.addView(box, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        into.addView(row);
+        if (genre.children.isEmpty()) return;
+
         LinearLayout children = new LinearLayout(this);
         children.setOrientation(LinearLayout.VERTICAL);
         children.setVisibility(View.GONE);
+        for (Genres.Node child : genre.children) genreRow(children, child, depth + 1);
         Button more = new Button(this);
         more.setText("+");
         more.setOnClickListener(v -> {
-            if (children.getChildCount() > 0) {
-                boolean show = children.getVisibility() != View.VISIBLE;
-                children.setVisibility(show ? View.VISIBLE : View.GONE);
-                more.setText(show ? "-" : "+");
-            } else if (!busy) {
-                run(() -> {
-                    List<String[]> subs = fetchGenres(id);
-                    runOnUiThread(() -> {
-                        for (String[] g : subs) genreRow(children, g[0], g[1], depth + 1);
-                        children.setVisibility(View.VISIBLE);
-                        more.setText("-");
-                        if (subs.isEmpty()) more.setVisibility(View.INVISIBLE);
-                    });
-                    say("Ready");
-                });
-            }
+            boolean show = children.getVisibility() != View.VISIBLE;
+            children.setVisibility(show ? View.VISIBLE : View.GONE);
+            more.setText(show ? "-" : "+");
         });
-        row.addView(box, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         row.addView(more);
-        into.addView(row);
         into.addView(children);
     }
 
