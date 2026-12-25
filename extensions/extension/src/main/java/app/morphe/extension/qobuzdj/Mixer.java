@@ -25,6 +25,7 @@ final class Mixer implements Runnable {
     private long endMs, leadMs, tailFrom, fadeMs, fadeFor, faded, lastTick, fadeStarted;
     private boolean nudged, stopped;
     private int errors, skips;
+    private boolean rescued, retried; // safety net used during this change
     private final Levels levels;
     private boolean levelled;     // we have changed the main player's volume
     private float outVolume = 1;  // the old song's volume during a blend
@@ -213,8 +214,13 @@ final class Mixer implements Runnable {
             String next = Qobuz.track(nextItem);
             if (levels.loudness(next) == 0) levels.learn(next, tap.beats.loudness(Long.MAX_VALUE));
         } else {
-            DjLog.i("no audio captured from the next song");
+            // Do not blend into a song that would not play here: Qobuz changes over itself.
+            DjLog.i("no audio from the next song: no crossfade");
+            releaseDeck();
+            state = State.OFF;
+            return;
         }
+        if (in == null) DjLog.i("no clear tempo in the next song: plain fade");
         DjBridge.Tap main = DjBridge.mainTap();
         loud = 0;
         if (main != null && main.positionUs != Long.MIN_VALUE) loud = main.beats.loudness(main.positionUs);
@@ -349,7 +355,7 @@ final class Mixer implements Runnable {
         DjBridge.automaticAt = -10_000; // already checked against history in head()
         if (leadMs > 0) Qobuz.seek(a, leadMs);
         faded = fadeFor = 0;
-        nudged = false;
+        nudged = rescued = retried = false;
         fadeStarted = SystemClock.elapsedRealtime();
         state = State.FADE;
     }
@@ -362,9 +368,27 @@ final class Mixer implements Runnable {
             reset();
             return;
         }
+        long since = SystemClock.elapsedRealtime() - fadeStarted;
+        // A pause this soon after the change is Qobuz's doing, not yours.
+        if (!play && since < 2000 && !rescued) {
+            rescued = true;
+            DjLog.i("safety net: playback was paused by the song change, resuming");
+            Qobuz.setPlayWhenReady(a, true);
+            return;
+        }
         if (!play) return;
-        if (Qobuz.state(a) != 3) {
-            if (SystemClock.elapsedRealtime() - fadeStarted > 15_000) reset();
+        int status = Qobuz.state(a);
+        if (status != 3) {
+            if (!retried && (status == 1 || since > 6000)) {
+                retried = true;
+                DjLog.i("safety net: next song stuck in state " + status + ", preparing it again");
+                Qobuz.prepare(a);
+            } else if (since > 15_000) {
+                DjLog.i("safety net: gave up on the fade, state " + status);
+                reset();
+                Qobuz.prepare(a);
+                Qobuz.setPlayWhenReady(a, true);
+            }
             return;
         }
         if (fadeFor == 0) {
