@@ -2,6 +2,7 @@ package app.morphe.extension.qobuzplaylists;
 
 import android.app.Activity;
 import android.os.Bundle;
+import android.text.InputType;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
@@ -32,6 +33,7 @@ public final class PlaylistActivity extends Activity {
     private boolean busy, genresLoaded, genresLoading;
     private int awake; // actions that need the screen on
     private CheckBox english;
+    private EditText discogsToken;
     private final java.util.LinkedHashSet<String> brainz = new java.util.LinkedHashSet<>();
     private List<String> brainzGenres;
     private LinearLayout brainzList;
@@ -86,6 +88,14 @@ public final class PlaylistActivity extends Activity {
         prompt = new EditText(this);
         prompt.setHint("Extra styles, e.g. uk garage 30%");
         list.addView(prompt);
+        heading(list, "Discogs (optional, for more styles)");
+        discogsToken = new EditText(this);
+        discogsToken.setHint("Personal token from discogs.com/settings/developers");
+        discogsToken.setSingleLine(true);
+        discogsToken.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        discogsToken.setText(getSharedPreferences("qobuz_playlists", MODE_PRIVATE).getString("discogs", ""));
+        list.addView(discogsToken);
+
         english = new CheckBox(this);
         english.setText("English only (best guess)");
         english.setChecked(getSharedPreferences("qobuz_playlists", MODE_PRIVATE).getBoolean("english", false));
@@ -347,6 +357,9 @@ public final class PlaylistActivity extends Activity {
                 new PlaylistMaker(parsed, new LinkedHashMap<>(ticked), 1000, this::say);
         m.useMusicBrainz(lookUp);
         m.englishOnly = english.isChecked();
+        m.discogsToken = discogsToken.getText().toString().trim();
+        getSharedPreferences("qobuz_playlists", MODE_PRIVATE)
+                .edit().putString("discogs", m.discogsToken).apply();
         run(() -> {
             List<PlaylistMaker.Track> result = m.collect();
             StringBuilder summary = new StringBuilder("Found " + result.size() + " songs.\n" + m.sources() + "\n");

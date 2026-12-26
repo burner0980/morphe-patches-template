@@ -32,7 +32,8 @@ final class PlaylistMaker {
     private final Map<String, Integer> perArtist = new HashMap<>();
     private final Map<String, List<Track>> found = new LinkedHashMap<>();
     private final Set<String> musicBrainz = new HashSet<>(); // genres to look up there
-    private int total, matched, unmatched;
+    private int total, matched, unmatched, fromDiscogsCount;
+    String discogsToken = "";
     boolean englishOnly;
     private final Map<String, Integer> quota = new LinkedHashMap<>(); // exact share per genre
     private final List<Track> spare = new ArrayList<>(); // already downloaded, past a genre's share
@@ -50,7 +51,8 @@ final class PlaylistMaker {
 
     String sources() {
         return musicBrainz.isEmpty() ? "" : matched + " songs matched through MusicBrainz, "
-                + (total - matched) + " from Qobuz. " + unmatched + " had no exact match.";
+                + fromDiscogsCount + " through Discogs, "
+                + (total - matched - fromDiscogsCount) + " from Qobuz. " + unmatched + " had no exact match.";
     }
 
     /** Splits the target exactly by share, so the parts always add up to it. */
@@ -73,7 +75,17 @@ final class PlaylistMaker {
         for (String genre : quota.keySet()) found.put(genre, new ArrayList<>());
         for (String genre : quota.keySet()) {
             int want = quota.get(genre);
-            if (musicBrainz.contains(genre)) fromMusicBrainz(genre, want);
+            if (musicBrainz.contains(genre)) {
+                if (discogsToken.isEmpty()) {
+                    fromMusicBrainz(genre, want);
+                } else {
+                    // Half each, then whichever still has songs makes up the rest.
+                    Discogs discogs = new Discogs(discogsToken, genre, prompt.decades);
+                    fromDiscogs(discogs, genre, (want + 1) / 2);
+                    fromMusicBrainz(genre, want);
+                    if (found.get(genre).size() < want) fromDiscogs(discogs, genre, want);
+                }
+            }
             if (found.get(genre).size() < want) fromFeatured(genre, want);
             if (found.get(genre).size() < want) fromPlaylists(genre, want);
             if (found.get(genre).size() < want) fromAlbums(genre, want);
@@ -153,6 +165,31 @@ final class PlaylistMaker {
         List<String> credits = new ArrayList<>();
         credits.add(full.toString());
         credits.add(lead);
+        if (matchOnQobuz(genre, credits, title, year)) matched++;
+    }
+
+    private void fromDiscogs(Discogs discogs, String genre, int want) throws InterruptedException {
+        try {
+            // A cap on lookups, so a style Qobuz barely carries cannot run for hours.
+            for (int tried = 0; tried < want * 4 && !done(genre, want); tried++) {
+                Discogs.Song song = discogs.next();
+                if (song == null) return;
+                if (inDecades(song.year) && matchOnQobuz(genre, song.credits, song.title, song.year)) {
+                    fromDiscogsCount++;
+                }
+            }
+        } catch (InterruptedException | IllegalStateException e) {
+            throw e;
+        } catch (Exception e) {
+            progress.say("Discogs unavailable (" + e.getMessage() + "), carrying on...");
+            Thread.sleep(2_000);
+        }
+    }
+
+    /** True if Qobuz has exactly this artist and title, and it was added. */
+    private boolean matchOnQobuz(String genre, List<String> credits, String title, int year)
+            throws Exception {
+        String lead = credits.get(credits.size() - 1);
         JSONArray tracks = items(Api.call(false, "catalog/search", "query", lead + " " + title,
                 "type", "tracks", "limit", "15"), "tracks");
         for (int t = 0; t < tracks.length(); t++) {
@@ -160,15 +197,14 @@ final class PlaylistMaker {
             String artist = artistOf(track, track.optJSONObject("album"));
             if (!track.optBoolean("streamable", true) || !Match.same(credits, title, artist,
                     track.optString("title"), track.optString("version"))) continue;
-            // MusicBrainz's first release date beats a reissue's date.
-            if (accept(genre, track, track.optJSONObject("album"), artist,
-                    year > 0 ? year : year(track.optJSONObject("album")))) {
-                matched++;
-                report(genre);
-            }
-            return;
+            // The catalogue's original date beats a reissue's date on Qobuz.
+            boolean added = accept(genre, track, track.optJSONObject("album"), artist,
+                    year > 0 ? year : year(track.optJSONObject("album")));
+            if (added) report(genre);
+            return added;
         }
         unmatched++;
+        return false;
     }
 
     /** A tagged artist's songs: only tracks credited to exactly that name. */
