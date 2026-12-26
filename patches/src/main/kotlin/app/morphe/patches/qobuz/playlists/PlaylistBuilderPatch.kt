@@ -24,6 +24,7 @@ private object RequestSignerInit : Fingerprint(definingClass = "Luy1;", name = "
 
 private val playlistScreen = resourcePatch {
     execute {
+        get("res/drawable/burner_playlist_icon.xml").apply { parentFile?.mkdirs() }.writeText(PLAYLIST_ICON)
         document("AndroidManifest.xml").use { document ->
             fun element(tag: String, vararg attributes: Pair<String, String>): Element =
                 document.createElement(tag).also { e ->
@@ -34,6 +35,7 @@ private val playlistScreen = resourcePatch {
                 "activity",
                 "name" to "app.morphe.extension.qobuzplaylists.PlaylistActivity",
                 "label" to "Qobuz Playlists",
+                "icon" to "@drawable/burner_playlist_icon",
                 "exported" to "true",
                 // Its own task, so the icon never just brings Qobuz to the front.
                 "taskAffinity" to "app.morphe.qobuzplaylists",

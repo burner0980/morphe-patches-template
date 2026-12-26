@@ -53,6 +53,7 @@ private object HandleBuffer : Fingerprint(
 /** Adds the "Qobuz DJ" settings screen with its own launcher icon. */
 private val settingsScreen = resourcePatch {
     execute {
+        get("res/drawable/burner_dj_icon.xml").apply { parentFile?.mkdirs() }.writeText(DJ_ICON)
         document("AndroidManifest.xml").use { document ->
             fun element(tag: String, vararg attributes: Pair<String, String>): Element =
                 document.createElement(tag).also { e ->
@@ -63,6 +64,7 @@ private val settingsScreen = resourcePatch {
                 "activity",
                 "name" to "app.morphe.extension.qobuzdj.DjSettingsActivity",
                 "label" to "Qobuz DJ",
+                "icon" to "@drawable/burner_dj_icon",
                 "exported" to "true",
                 "taskAffinity" to "app.morphe.qobuzdj",
                 "theme" to "@android:style/Theme.DeviceDefault.DayNight",
