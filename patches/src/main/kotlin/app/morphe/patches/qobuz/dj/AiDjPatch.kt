@@ -65,6 +65,7 @@ private val settingsScreen = resourcePatch {
                 "name" to "app.morphe.extension.qobuzdj.DjSettingsActivity",
                 "label" to "Qobuz DJ",
                 "icon" to "@drawable/burner_dj_icon",
+                "roundIcon" to "@drawable/burner_dj_icon",
                 "exported" to "true",
                 "taskAffinity" to "app.morphe.qobuzdj",
                 "theme" to "@android:style/Theme.DeviceDefault.DayNight",

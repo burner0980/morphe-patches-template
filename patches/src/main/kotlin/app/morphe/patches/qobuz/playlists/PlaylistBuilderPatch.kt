@@ -36,6 +36,7 @@ private val playlistScreen = resourcePatch {
                 "name" to "app.morphe.extension.qobuzplaylists.PlaylistActivity",
                 "label" to "Qobuz Playlists",
                 "icon" to "@drawable/burner_playlist_icon",
+                "roundIcon" to "@drawable/burner_playlist_icon",
                 "exported" to "true",
                 // Its own task, so the icon never just brings Qobuz to the front.
                 "taskAffinity" to "app.morphe.qobuzplaylists",
