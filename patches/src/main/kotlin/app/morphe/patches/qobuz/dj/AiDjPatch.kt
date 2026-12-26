@@ -53,7 +53,8 @@ private object HandleBuffer : Fingerprint(
 /** Adds the "Qobuz DJ" settings screen with its own launcher icon. */
 private val settingsScreen = resourcePatch {
     execute {
-        get("res/drawable/burner_dj_icon.xml").apply { parentFile?.mkdirs() }.writeText(DJ_ICON)
+        get("res/drawable-anydpi-v26/burner_dj_icon.xml").apply { parentFile?.mkdirs() }.writeText(DJ_ICON)
+        get("res/drawable/burner_dj_icon.xml").apply { parentFile?.mkdirs() }.writeText(DJ_ICON_OLD)
         document("AndroidManifest.xml").use { document ->
             fun element(tag: String, vararg attributes: Pair<String, String>): Element =
                 document.createElement(tag).also { e ->

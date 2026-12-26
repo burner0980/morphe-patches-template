@@ -24,7 +24,8 @@ private object RequestSignerInit : Fingerprint(definingClass = "Luy1;", name = "
 
 private val playlistScreen = resourcePatch {
     execute {
-        get("res/drawable/burner_playlist_icon.xml").apply { parentFile?.mkdirs() }.writeText(PLAYLIST_ICON)
+        get("res/drawable-anydpi-v26/burner_playlist_icon.xml").apply { parentFile?.mkdirs() }.writeText(PLAYLIST_ICON)
+        get("res/drawable/burner_playlist_icon.xml").apply { parentFile?.mkdirs() }.writeText(PLAYLIST_ICON_OLD)
         document("AndroidManifest.xml").use { document ->
             fun element(tag: String, vararg attributes: Pair<String, String>): Element =
                 document.createElement(tag).also { e ->
