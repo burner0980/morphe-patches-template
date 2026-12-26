@@ -33,6 +33,9 @@ final class PlaylistMaker {
     private final Map<String, List<Track>> found = new LinkedHashMap<>();
     private final Set<String> musicBrainz = new HashSet<>(); // genres to look up there
     private int total, matched, unmatched;
+    boolean englishOnly;
+    private final Map<String, Integer> quota = new LinkedHashMap<>(); // exact share per genre
+    private final List<Track> spare = new ArrayList<>(); // already downloaded, past a genre's share
 
     PlaylistMaker(Prompt prompt, Map<String, String> ids, int target, Progress progress) {
         this.prompt = prompt;
@@ -50,28 +53,52 @@ final class PlaylistMaker {
                 + (total - matched) + " from Qobuz. " + unmatched + " had no exact match.";
     }
 
+    /** Splits the target exactly by share, so the parts always add up to it. */
+    static Map<String, Integer> quotas(Map<String, Double> shares, int target) {
+        Map<String, Integer> result = new LinkedHashMap<>();
+        double running = 0;
+        int given = 0;
+        for (Map.Entry<String, Double> e : shares.entrySet()) {
+            running += e.getValue() * target;
+            int upTo = (int) Math.round(running);
+            result.put(e.getKey(), Math.min(target, upTo) - given);
+            given = Math.min(target, upTo);
+        }
+        return result;
+    }
+
+    /** Never returns more than the target. */
     List<Track> collect() throws Exception {
-        for (String genre : prompt.genres.keySet()) found.put(genre, new ArrayList<>());
-        for (Map.Entry<String, Double> g : prompt.genres.entrySet()) {
-            // Gather a little over the share, so other genres' shortfalls can be filled.
-            int want = (int) Math.ceil(target * g.getValue() * 1.3);
-            if (musicBrainz.contains(g.getKey())) fromMusicBrainz(g.getKey(), want);
-            if (found.get(g.getKey()).size() < want) fromFeatured(g.getKey(), want);
-            if (found.get(g.getKey()).size() < want) fromPlaylists(g.getKey(), want);
-            if (found.get(g.getKey()).size() < want) fromAlbums(g.getKey(), want);
+        quota.putAll(quotas(prompt.genres, target));
+        for (String genre : quota.keySet()) found.put(genre, new ArrayList<>());
+        for (String genre : quota.keySet()) {
+            int want = quota.get(genre);
+            if (musicBrainz.contains(genre)) fromMusicBrainz(genre, want);
+            if (found.get(genre).size() < want) fromFeatured(genre, want);
+            if (found.get(genre).size() < want) fromPlaylists(genre, want);
+            if (found.get(genre).size() < want) fromAlbums(genre, want);
         }
-        List<Track> result = new ArrayList<>(), spare = new ArrayList<>();
-        for (Map.Entry<String, List<Track>> e : found.entrySet()) {
-            Collections.shuffle(e.getValue());
-            int share = (int) Math.round(target * prompt.genres.get(e.getKey()));
-            int take = Math.min(share, e.getValue().size());
-            result.addAll(e.getValue().subList(0, take));
-            spare.addAll(e.getValue().subList(take, e.getValue().size()));
-        }
+        // A genre that ran short: make up the total from those with more to give.
         Collections.shuffle(spare);
-        while (result.size() < target && !spare.isEmpty()) result.add(spare.remove(spare.size() - 1));
+        List<String> full = new ArrayList<>();
+        for (String genre : quota.keySet()) {
+            if (found.get(genre).size() >= quota.get(genre)) full.add(genre);
+        }
+        List<Track> result = new ArrayList<>();
+        for (List<Track> list : found.values()) result.addAll(list);
+        while (result.size() < target && !spare.isEmpty()) {
+            result.add(spare.remove(spare.size() - 1));
+        }
+        for (int i = 0; i < full.size() && result.size() < target; i++) {
+            String genre = full.get(i);
+            int have = found.get(genre).size();
+            int extra = (int) Math.ceil((target - result.size()) / (double) (full.size() - i));
+            quota.put(genre, have + extra);
+            fromPlaylists(genre, have + extra);
+            result.addAll(found.get(genre).subList(have, found.get(genre).size()));
+        }
         Collections.shuffle(result);
-        return result.size() > target ? result.subList(0, target) : result;
+        return result.size() > target ? new ArrayList<>(result.subList(0, target)) : result;
     }
 
     /** Tagged recordings first, then tagged artists. Failures fall back to Qobuz alone. */
@@ -134,7 +161,8 @@ final class PlaylistMaker {
             if (!track.optBoolean("streamable", true) || !Match.same(credits, title, artist,
                     track.optString("title"), track.optString("version"))) continue;
             // MusicBrainz's first release date beats a reissue's date.
-            if (accept(genre, track, artist, year > 0 ? year : year(track.optJSONObject("album")))) {
+            if (accept(genre, track, track.optJSONObject("album"), artist,
+                    year > 0 ? year : year(track.optJSONObject("album")))) {
                 matched++;
                 report(genre);
             }
@@ -149,13 +177,14 @@ final class PlaylistMaker {
         if (wanted.isEmpty()) return;
         JSONArray tracks = items(Api.call(false, "catalog/search", "query", name,
                 "type", "tracks", "limit", "50"), "tracks");
-        for (int t = 0, added = 0; t < tracks.length() && added < 5; t++) {
+        for (int t = 0, added = 0; t < tracks.length() && added < 5
+                && found.get(genre).size() < quota.get(genre); t++) {
             JSONObject track = tracks.getJSONObject(t);
             JSONObject album = track.optJSONObject("album");
             String artist = artistOf(track, album);
             if (!track.optBoolean("streamable", true) || !wanted.equals(Match.plain(artist))
                     || !inDecades(year(album))) continue;
-            if (accept(genre, track, artist, year(album))) {
+            if (accept(genre, track, album, artist, year(album))) {
                 added++;
                 matched++;
             }
@@ -284,7 +313,8 @@ final class PlaylistMaker {
     }
 
     private void report(String genre) {
-        progress.say("Searching " + genre + "... " + total + " songs found");
+        progress.say("Searching " + genre + "... " + found.get(genre).size() + " of " + quota.get(genre)
+                + " (" + Math.min(total, target) + " of " + target + " overall)");
     }
 
     private static JSONArray items(JSONObject reply, String name) {
@@ -332,11 +362,17 @@ final class PlaylistMaker {
     private void add(String genre, JSONObject track, JSONObject album, boolean trusted) {
         if (!track.optBoolean("streamable", true) || (!trusted && !genreMatches(album, genre))) return;
         int year = year(album);
-        if (inDecades(year)) accept(genre, track, artistOf(track, album), year);
+        if (inDecades(year)) accept(genre, track, album, artistOf(track, album), year);
     }
 
     /** Adds unless it is a duplicate or that artist already has enough. */
-    private boolean accept(String genre, JSONObject track, String artist, int year) {
+    private boolean accept(String genre, JSONObject track, JSONObject album, String artist, int year) {
+        if (englishOnly) {
+            JSONObject g = album == null ? null : album.optJSONObject("genre");
+            if (!English.likely(track.optString("title"), artist, g == null ? "" : g.optString("name"))) {
+                return false;
+            }
+        }
         String id = track.optString("id"), isrc = track.optString("isrc");
         String song = Prompt.songKey(artist, track.optString("title"));
         if (id.isEmpty() || seen.contains(id) || seen.contains(song)
@@ -348,7 +384,12 @@ final class PlaylistMaker {
         seen.add(id);
         seen.add(song);
         if (!isrc.isEmpty()) seen.add(isrc);
-        found.get(genre).add(new Track(id, genre, year / 10 * 10));
+        Track made = new Track(id, genre, year / 10 * 10);
+        if (found.get(genre).size() >= quota.get(genre)) {
+            if (spare.size() < target) spare.add(made); // only used if another genre runs short
+            return false;
+        }
+        found.get(genre).add(made);
         total++;
         return true;
     }

@@ -3,6 +3,7 @@ package app.morphe.extension.qobuzplaylists;
 import android.app.Activity;
 import android.os.Bundle;
 import android.view.View;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
@@ -29,6 +30,8 @@ public final class PlaylistActivity extends Activity {
     private String title;
     private int split;
     private boolean busy, genresLoaded, genresLoading;
+    private int awake; // actions that need the screen on
+    private CheckBox english;
     private final java.util.LinkedHashSet<String> brainz = new java.util.LinkedHashSet<>();
     private List<String> brainzGenres;
     private LinearLayout brainzList;
@@ -44,7 +47,6 @@ public final class PlaylistActivity extends Activity {
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         list.setPadding(48, 48, 48, 48);
-        list.setKeepScreenOn(true);
 
         heading(list, "Decades (none ticked means any)");
         for (int decade = 2020; decade >= 1920; decade -= 10) {
@@ -84,6 +86,12 @@ public final class PlaylistActivity extends Activity {
         prompt = new EditText(this);
         prompt.setHint("Extra styles, e.g. uk garage 30%");
         list.addView(prompt);
+        english = new CheckBox(this);
+        english.setText("English only (best guess)");
+        english.setChecked(getSharedPreferences("qobuz_playlists", MODE_PRIVATE).getBoolean("english", false));
+        english.setOnCheckedChangeListener((view, on) -> getSharedPreferences("qobuz_playlists", MODE_PRIVATE)
+                .edit().putBoolean("english", on).apply());
+        list.addView(english);
         Button splitButton = button(list, SPLITS[0], null);
         splitButton.setOnClickListener(v -> {
             split = (split + 1) % SPLITS.length;
@@ -145,15 +153,18 @@ public final class PlaylistActivity extends Activity {
         }
         brainzList.removeAllViews();
         note(brainzList, "Loading from MusicBrainz...");
+        keepAwake(true);
         new Thread(() -> {
             try {
                 List<String> names = MusicBrainz.genres();
                 runOnUiThread(() -> {
+                    keepAwake(false);
                     brainzGenres = names;
                     showBrainz(text);
                 });
             } catch (Throwable e) {
                 runOnUiThread(() -> {
+                    keepAwake(false);
                     brainzList.removeAllViews();
                     note(brainzList, "Could not load: " + e.getMessage());
                 });
@@ -210,6 +221,7 @@ public final class PlaylistActivity extends Activity {
             return;
         }
         genresLoading = true;
+        keepAwake(true);
         genreStatus.setText("Loading genres...");
         new Thread(() -> {
             String phone = "none found";
@@ -235,7 +247,10 @@ public final class PlaylistActivity extends Activity {
                         + "\nSign-in found: " + (Api.ready() ? "yes" : "no")
                         + "\nCopy on phone: " + phone);
             } finally {
-                runOnUiThread(() -> genresLoading = false);
+                runOnUiThread(() -> {
+                    genresLoading = false;
+                    keepAwake(false);
+                });
             }
         }).start();
     }
@@ -331,6 +346,7 @@ public final class PlaylistActivity extends Activity {
         PlaylistMaker m = maker =
                 new PlaylistMaker(parsed, new LinkedHashMap<>(ticked), 1000, this::say);
         m.useMusicBrainz(lookUp);
+        m.englishOnly = english.isChecked();
         run(() -> {
             List<PlaylistMaker.Track> result = m.collect();
             StringBuilder summary = new StringBuilder("Found " + result.size() + " songs.\n" + m.sources() + "\n");
@@ -358,10 +374,18 @@ public final class PlaylistActivity extends Activity {
         });
     }
 
+    /** Call on the main thread, with true when an action starts and false when it ends. */
+    private void keepAwake(boolean starting) {
+        awake = Math.max(0, awake + (starting ? 1 : -1));
+        if (awake > 0) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
     private interface Job { void run() throws Exception; }
 
     private void run(Job job) {
         busy = true;
+        keepAwake(true);
         status.setText("Working... keep this screen open.");
         worker.execute(() -> {
             try {
@@ -369,7 +393,10 @@ public final class PlaylistActivity extends Activity {
             } catch (Exception e) {
                 say("Stopped: " + e.getMessage());
             } finally {
-                runOnUiThread(() -> busy = false);
+                runOnUiThread(() -> {
+                    busy = false;
+                    keepAwake(false);
+                });
             }
         });
     }
