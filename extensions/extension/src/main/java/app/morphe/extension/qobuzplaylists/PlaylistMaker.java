@@ -232,6 +232,10 @@ final class PlaylistMaker {
         }
     }
 
+    private static boolean unwanted(JSONObject track) {
+        return Unwanted.is(track.optString("title"), track.optString("version"), track.optLong("duration"));
+    }
+
     /** True if Qobuz has exactly this artist and title, and it was added. */
     private boolean matchOnQobuz(String genre, List<String> credits, String title, int year)
             throws Exception {
@@ -241,7 +245,7 @@ final class PlaylistMaker {
         for (int t = 0; t < tracks.length(); t++) {
             JSONObject track = tracks.getJSONObject(t);
             String artist = artistOf(track, track.optJSONObject("album"));
-            if (!track.optBoolean("streamable", true) || !Match.same(credits, title, artist,
+            if (unwanted(track) || !track.optBoolean("streamable", true) || !Match.same(credits, title, artist,
                     track.optString("title"), track.optString("version"))) continue;
             // The catalogue's original date beats a reissue's date on Qobuz.
             boolean added = accept(genre, track, track.optJSONObject("album"), artist,
@@ -449,6 +453,7 @@ final class PlaylistMaker {
 
     /** Adds unless it is a duplicate or that artist already has enough. */
     private boolean accept(String genre, JSONObject track, JSONObject album, String artist, int year) {
+        if (unwanted(track)) return false;
         if (englishOnly) {
             JSONObject g = album == null ? null : album.optJSONObject("genre");
             if (!English.likely(track.optString("title"), artist, g == null ? "" : g.optString("name"))) {
