@@ -112,6 +112,7 @@ final class PlaylistMaker {
                 } else {
                     // Half each, then whichever still has songs makes up the rest.
                     Discogs discogs = new Discogs(discogsToken, genre, prompt.decades);
+                    discogs.englishOnly = englishOnly;
                     fromDiscogs(discogs, genre, (want + 1) / 2);
                     fromMusicBrainz(genre, want);
                     if (found.get(genre).size() < want) fromDiscogs(discogs, genre, want);

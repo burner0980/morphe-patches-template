@@ -42,6 +42,14 @@ final class Discogs {
     private String filter = "style";
     private int yearAt, page = 1;
     private boolean anyFound;
+    private int emptyInARow;
+    boolean englishOnly; // take releases from English-speaking countries only
+
+    private static final Set<String> ENGLISH_COUNTRIES = new java.util.HashSet<>(java.util.Arrays.asList(
+            "UK", "US", "Canada", "Australia", "New Zealand", "Ireland", "Jamaica",
+            "USA & Canada", "UK & Ireland", "UK & US", "Australia & New Zealand"));
+
+    static boolean englishCountry(String country) { return ENGLISH_COUNTRIES.contains(country); }
 
     Discogs(String token, String genre, Set<Integer> decades) {
         this.token = token;
@@ -112,7 +120,7 @@ final class Discogs {
     private boolean search() throws Exception {
         while (page <= 20) {
             int year = years.get(yearAt);
-            String path = "database/search?type=release&per_page=25&page=" + page + "&" + filter + "="
+            String path = "database/search?type=release&per_page=100&page=" + page + "&" + filter + "="
                     + URLEncoder.encode(style, "UTF-8") + (year == 0 ? "" : "&year=" + year);
             JSONArray results = get(path).optJSONArray("results");
             if (++yearAt == years.size()) {
@@ -123,14 +131,24 @@ final class Discogs {
                     page = 1;
                 }
             }
-            for (int i = 0; results != null && i < results.length(); i++) {
-                releases.add(results.getJSONObject(i).optString("id"));
+            int listed = results == null ? 0 : results.length();
+            anyFound |= listed > 0;
+            emptyInARow = listed == 0 ? emptyInARow + 1 : 0;
+            List<String> wanted = new ArrayList<>();
+            for (int i = 0; i < listed; i++) {
+                JSONObject result = results.getJSONObject(i);
+                if (!englishOnly || englishCountry(result.optString("country"))) {
+                    wanted.add(result.optString("id"));
+                }
             }
-            if (!releases.isEmpty()) {
-                anyFound = true;
+            if (!wanted.isEmpty()) {
+                java.util.Collections.shuffle(wanted);
+                // A few per year at a time, so one year does not fill the playlist.
+                releases.addAll(wanted.subList(0, Math.min(25, wanted.size())));
                 return true;
             }
             if (!anyFound && page > 2) return false;
+            if (anyFound && emptyInARow >= years.size() * 2) return false;
         }
         return false;
     }

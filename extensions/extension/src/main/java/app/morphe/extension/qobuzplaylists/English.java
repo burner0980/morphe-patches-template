@@ -16,7 +16,13 @@ final class English {
     private static final Set<String> FOREIGN = words("el los las que del corazon corazón quiero contigo por para "
             + "una mi tu yo vida noche amor le les je et des une mon ma mes pas pour avec toi moi amour nuit "
             + "der das und ich nicht ein eine mit liebe mein dein il che sono mio nel della amore você voce "
-            + "não nao uma meu minha coração coracao saudade sin como esta este");
+            + "não nao uma meu minha coração coracao saudade sin como esta este "
+            + "du ist wir ja kein keine bist hast auch wenn nur "       // German
+            + "het een niet jij ik voor mijn "                         // Dutch
+            + "och jag det inte är ikke jeg "                          // Nordic
+            + "nie jest się sie że ze "                                // Polish
+            + "vous nous sur dans tout rien "                          // French
+            + "siempre nada eres más mas");
     private static final String[] OTHER_LANGUAGE_GENRES =
             {"french", "francais", "latin", "german", "deutsch", "italian", "kpop", "jpop", "asia", "brazil"};
 
