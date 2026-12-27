@@ -72,7 +72,14 @@ public final class Api {
                         out.write(form.substring(1).getBytes(StandardCharsets.UTF_8));
                     }
                 }
-                int status = http.getResponseCode();
+                int status;
+                try {
+                    status = http.getResponseCode();
+                } catch (IOException e) {
+                    if (post || attempt >= 3) throw new IOException("Connection problem: " + e.getMessage());
+                    Thread.sleep(3_000L * (attempt + 1));
+                    continue;
+                }
                 if (status == 429 && attempt < 4) {
                     Thread.sleep(3_000L * (attempt + 1));
                     continue;

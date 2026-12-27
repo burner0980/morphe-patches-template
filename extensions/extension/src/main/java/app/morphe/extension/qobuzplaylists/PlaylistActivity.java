@@ -112,10 +112,19 @@ public final class PlaylistActivity extends Activity {
         button(list, "Cancel", () -> {
             if (maker != null) maker.cancelled = true;
         });
+        button(list, "Resume last search", this::resume);
+        button(list, "Discard saved progress", () -> {
+            if (busy) return;
+            new Cache(getFilesDir()).clear();
+            tracks = null;
+            status.setText("Saved progress removed.");
+        });
         status = new TextView(this);
         status.setTextSize(15);
         status.setText(Api.ready() ? "Ready" : "Open Qobuz first, then come back here.");
         list.addView(status);
+        int kept = new Cache(getFilesDir()).songCount();
+        if (kept > 0) status.setText(kept + " songs kept from an unfinished job. Resume, save or discard.");
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFitsSystemWindows(true);
@@ -352,17 +361,76 @@ public final class PlaylistActivity extends Activity {
         label.add(String.join(", ", parsed.genres.keySet()));
         title = String.join(" ", label);
         if (title.length() > 80) title = title.substring(0, 80);
+        // Keep the choices with the songs, so the search can be resumed after a restart.
+        Cache cache = new Cache(getFilesDir());
+        List<String[]> choices = new ArrayList<>();
+        choices.add(new String[]{"T", title});
+        choices.add(new String[]{"E", english.isChecked() ? "1" : "0"});
+        for (int d : parsed.decades) choices.add(new String[]{"D", String.valueOf(d)});
+        for (Map.Entry<String, Double> g : parsed.genres.entrySet()) {
+            String id = ticked.get(g.getKey());
+            choices.add(new String[]{"G", g.getKey(), String.valueOf(g.getValue()),
+                    id == null ? "" : id, lookUp.contains(g.getKey()) ? "1" : "0"});
+        }
+        if (!sameChoices(cache, choices)) {
+            cache.clear();
+            for (String[] line : choices) cache.add((Object[]) line);
+        }
+        start(cache);
+    }
+
+    private static boolean sameChoices(Cache cache, List<String[]> choices) {
+        List<String[]> old = cache.lines();
+        old.removeIf(l -> !"TEDG".contains(l[0]));
+        if (old.size() != choices.size()) return false;
+        for (int i = 0; i < old.size(); i++) {
+            if (!java.util.Arrays.equals(old.get(i), choices.get(i))) return false;
+        }
+        return true;
+    }
+
+    private void resume() {
+        if (busy) return;
+        Cache cache = new Cache(getFilesDir());
+        if (cache.lines("G").isEmpty()) {
+            status.setText("Nothing to resume.");
+        } else if (!cache.lines("P").isEmpty()) {
+            status.setText("Saving had started. Tap Save to finish it.");
+        } else {
+            start(cache);
+        }
+    }
+
+    /** Runs the search described in the cache, adding to any songs already there. */
+    private void start(Cache cache) {
+        Prompt parsed = Prompt.parse("");
+        Map<String, String> ids = new LinkedHashMap<>();
+        java.util.Set<String> lookUp = new java.util.HashSet<>();
+        for (String[] l : cache.lines("D")) parsed.decades.add(Integer.parseInt(l[1]));
+        for (String[] l : cache.lines("G")) {
+            parsed.genres.put(l[1], Double.parseDouble(l[2]));
+            if (!l[3].isEmpty()) ids.put(l[1], l[3]);
+            if (l[4].equals("1")) lookUp.add(l[1]);
+        }
+        title = cache.lines("T").get(0)[1];
         tracks = null;
-        PlaylistMaker m = maker =
-                new PlaylistMaker(parsed, new LinkedHashMap<>(ticked), 1000, this::say);
+        PlaylistMaker m = maker = new PlaylistMaker(parsed, ids, 1000, this::say);
+        m.cache = cache;
         m.useMusicBrainz(lookUp);
-        m.englishOnly = english.isChecked();
+        m.englishOnly = cache.lines("E").get(0)[1].equals("1");
         m.discogsToken = discogsToken.getText().toString().trim();
         getSharedPreferences("qobuz_playlists", MODE_PRIVATE)
                 .edit().putString("discogs", m.discogsToken).apply();
         run(() -> {
             List<PlaylistMaker.Track> result = m.collect();
-            StringBuilder summary = new StringBuilder("Found " + result.size() + " songs.\n" + m.sources() + "\n");
+            StringBuilder summary = new StringBuilder();
+            if (m.stoppedBy != null) {
+                summary.append("Stopped early: ").append(m.stoppedBy)
+                        .append("\nThe songs are kept. Resume to carry on, or save them now.\n\n");
+            }
+            summary.append("Found ").append(result.size()).append(" songs");
+            if (m.restored > 0) summary.append(" (").append(m.restored).append(" kept from before)");
+            summary.append(".\n").append(m.sources()).append('\n');
             for (Map.Entry<String, List<PlaylistMaker.Track>> g
                     : PlaylistMaker.group(result, 3, title).entrySet()) {
                 summary.append('\n').append(g.getKey()).append(": ").append(g.getValue().size());
@@ -373,16 +441,38 @@ public final class PlaylistActivity extends Activity {
     }
 
     private void save() {
-        if (busy || tracks == null || tracks.isEmpty()) {
-            if (!busy) status.setText("Find songs first.");
+        if (busy) return;
+        Cache cache = new Cache(getFilesDir());
+        List<PlaylistMaker.Track> saving = new ArrayList<>();
+        // A save already under way is finished with exactly the same list and split.
+        List<String[]> frozen = cache.lines("F");
+        int chosenSplit = split;
+        if (!cache.lines("P").isEmpty()) {
+            java.util.Set<String> added = new java.util.HashSet<>(); // an earlier attempt may repeat lines
+            for (String[] l : frozen) {
+                if (added.add(l[1])) saving.add(new PlaylistMaker.Track(l[1], l[2], Integer.parseInt(l[3])));
+                chosenSplit = Integer.parseInt(l[4]);
+            }
+        } else {
+            if (tracks != null) saving.addAll(tracks);
+            else for (String[] l : cache.lines("S")) {
+                saving.add(new PlaylistMaker.Track(l[1], l[2], Integer.parseInt(l[3])));
+                if (saving.size() == 1000) break;
+            }
+            for (PlaylistMaker.Track t : saving) cache.add("F", t.id, t.genre, t.decade, split);
+        }
+        if (saving.isEmpty()) {
+            status.setText("Find songs first.");
             return;
         }
-        List<PlaylistMaker.Track> saving = tracks;
-        tracks = null; // tapping twice must not create the playlists twice
-        PlaylistMaker m = maker;
-        m.cancelled = false;
+        String name = cache.lines("T").isEmpty() ? title : cache.lines("T").get(0)[1];
+        int how = chosenSplit;
+        tracks = null;
+        PlaylistMaker m = new PlaylistMaker(Prompt.parse(""), new LinkedHashMap<>(), 1000, this::say);
+        maker = m;
+        m.cache = cache;
         run(() -> {
-            m.save(PlaylistMaker.group(saving, split, title));
+            m.save(PlaylistMaker.group(saving, how, name));
             say("Saved. Pull to refresh your playlists in Qobuz.");
         });
     }

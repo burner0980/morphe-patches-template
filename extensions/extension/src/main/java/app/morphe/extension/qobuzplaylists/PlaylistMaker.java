@@ -34,6 +34,9 @@ final class PlaylistMaker {
     private final Set<String> musicBrainz = new HashSet<>(); // genres to look up there
     private int total, matched, unmatched, fromDiscogsCount;
     String discogsToken = "";
+    Cache cache;
+    String stoppedBy; // why a search ended early, or null
+    int restored;
     boolean englishOnly;
     private final Map<String, Integer> quota = new LinkedHashMap<>(); // exact share per genre
     private final List<Track> spare = new ArrayList<>(); // already downloaded, past a genre's share
@@ -73,6 +76,31 @@ final class PlaylistMaker {
     List<Track> collect() throws Exception {
         quota.putAll(quotas(prompt.genres, target));
         for (String genre : quota.keySet()) found.put(genre, new ArrayList<>());
+        restore();
+        try {
+            search();
+        } catch (Exception e) {
+            stoppedBy = e.getMessage() == null ? e.toString() : e.getMessage();
+        }
+        return assemble();
+    }
+
+    /** Puts back the songs an earlier, unfinished run had found. */
+    private void restore() {
+        if (cache == null) return;
+        for (String[] l : cache.lines("S")) { // S, id, genre, decade, artist, song, isrc
+            List<Track> list = found.get(l[2]);
+            if (list == null || list.size() >= quota.get(l[2]) || !seen.add(l[1])) continue;
+            seen.add(l[5]);
+            if (!l[6].isEmpty()) seen.add(l[6]);
+            perArtist.merge(l[4], 1, Integer::sum);
+            list.add(new Track(l[1], l[2], Integer.parseInt(l[3])));
+            total++;
+            restored++;
+        }
+    }
+
+    private void search() throws Exception {
         for (String genre : quota.keySet()) {
             int want = quota.get(genre);
             if (musicBrainz.contains(genre)) {
@@ -96,21 +124,35 @@ final class PlaylistMaker {
         for (String genre : quota.keySet()) {
             if (found.get(genre).size() >= quota.get(genre)) full.add(genre);
         }
-        List<Track> result = new ArrayList<>();
-        for (List<Track> list : found.values()) result.addAll(list);
-        while (result.size() < target && !spare.isEmpty()) {
-            result.add(spare.remove(spare.size() - 1));
+        while (count() < target && !spare.isEmpty()) {
+            Track t = spare.remove(spare.size() - 1);
+            found.get(t.genre).add(t);
+            remember(t, "", "", "");
         }
-        for (int i = 0; i < full.size() && result.size() < target; i++) {
+        for (int i = 0; i < full.size() && count() < target; i++) {
             String genre = full.get(i);
             int have = found.get(genre).size();
-            int extra = (int) Math.ceil((target - result.size()) / (double) (full.size() - i));
+            int extra = (int) Math.ceil((target - count()) / (double) (full.size() - i));
             quota.put(genre, have + extra);
             fromPlaylists(genre, have + extra);
-            result.addAll(found.get(genre).subList(have, found.get(genre).size()));
         }
+    }
+
+    private int count() {
+        int count = 0;
+        for (List<Track> list : found.values()) count += list.size();
+        return count;
+    }
+
+    private List<Track> assemble() {
+        List<Track> result = new ArrayList<>();
+        for (List<Track> list : found.values()) result.addAll(list);
         Collections.shuffle(result);
         return result.size() > target ? new ArrayList<>(result.subList(0, target)) : result;
+    }
+
+    private void remember(Track t, String artist, String song, String isrc) {
+        if (cache != null) cache.add("S", t.id, t.genre, t.decade, artist, song, isrc);
     }
 
     /** Tagged recordings first, then tagged artists. Failures fall back to Qobuz alone. */
@@ -426,6 +468,7 @@ final class PlaylistMaker {
             return false;
         }
         found.get(genre).add(made);
+        remember(made, artistKey, song, isrc);
         total++;
         return true;
     }
@@ -441,14 +484,25 @@ final class PlaylistMaker {
         return groups;
     }
 
+    /** Picks up where an interrupted save stopped, without making playlists twice. */
     void save(Map<String, List<Track>> groups) throws Exception {
+        Map<String, String[]> earlier = cache.saved();
         for (Map.Entry<String, List<Track>> g : groups.entrySet()) {
-            JSONObject made = Api.call(true, "playlist/create", "name", g.getKey(),
-                    "description", "Made by Burner + Claude", "is_public", "false",
-                    "is_collaborative", "false");
-            String playlist = made.getString("id");
+            String playlist;
+            int done = 0;
+            String[] before = earlier.get(g.getKey());
+            if (before != null) {
+                playlist = before[0];
+                done = Integer.parseInt(before[1]);
+            } else {
+                JSONObject made = Api.call(true, "playlist/create", "name", g.getKey(),
+                        "description", "Made by Burner + Claude", "is_public", "false",
+                        "is_collaborative", "false");
+                playlist = made.getString("id");
+                cache.add("P", g.getKey(), playlist, 0);
+            }
             List<Track> tracks = g.getValue();
-            for (int from = 0; from < tracks.size(); from += 50) {
+            for (int from = done; from < tracks.size(); from += 50) {
                 if (cancelled) throw new IllegalStateException("Cancelled");
                 StringBuilder ids = new StringBuilder();
                 for (int i = from; i < Math.min(from + 50, tracks.size()); i++) {
@@ -457,9 +511,11 @@ final class PlaylistMaker {
                 }
                 Api.call(true, "playlist/addTracks", "playlist_id", playlist,
                         "track_ids", ids.toString(), "no_duplicate", "true");
+                cache.add("P", g.getKey(), playlist, Math.min(from + 50, tracks.size()));
                 progress.say("Saving " + g.getKey() + ": " + Math.min(from + 50, tracks.size())
                         + " of " + tracks.size());
             }
         }
+        cache.clear(); // everything is in Qobuz now
     }
 }
