@@ -17,22 +17,18 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 /** The "Qobuz Playlists" screen: describe, build, check the counts, then save. */
 public final class PlaylistActivity extends Activity {
-    private static final ExecutorService worker = Executors.newSingleThreadExecutor();
     private static final String[] SPLITS = {"One playlist", "Split by decade", "Split by genre", "Split by both"};
     private EditText prompt;
     private TextView status;
-    private PlaylistMaker maker;
-    private List<PlaylistMaker.Track> tracks;
     private String title;
     private int split;
-    private boolean busy, genresLoaded, genresLoading;
+    private boolean genresLoaded, genresLoading;
     private int awake; // actions that need the screen on
     private CheckBox english;
+    private Button overApps;
     private EditText discogsToken;
     private final java.util.LinkedHashSet<String> brainz = new java.util.LinkedHashSet<>();
     private List<String> brainzGenres;
@@ -110,13 +106,16 @@ public final class PlaylistActivity extends Activity {
         button(list, "1. Find 1000 songs", this::find);
         button(list, "2. Save to my playlists", this::save);
         button(list, "Cancel", () -> {
-            if (maker != null) maker.cancelled = true;
+            Work.cancel();
         });
+        overApps = button(list, "Show progress over other apps", () -> startActivity(new android.content.Intent(
+                android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                android.net.Uri.parse("package:" + getPackageName()))));
         button(list, "Resume last search", this::resume);
         button(list, "Discard saved progress", () -> {
-            if (busy) return;
+            if (Work.running) return;
             new Cache(getFilesDir()).clear();
-            tracks = null;
+            Work.tracks = null;
             status.setText("Saved progress removed.");
         });
         status = new TextView(this);
@@ -140,7 +139,7 @@ public final class PlaylistActivity extends Activity {
         return b;
     }
 
-    private void say(String message) { runOnUiThread(() -> status.setText(message)); }
+    private void say(String message) { Work.say(message); }
 
     private void heading(LinearLayout list, String text) {
         TextView t = new TextView(this);
@@ -152,6 +151,11 @@ public final class PlaylistActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (overApps != null) overApps.setVisibility(Overlay.allowed(this) ? View.GONE : View.VISIBLE);
+        if (Work.running) {
+            Pill.attach(this);
+            follow();
+        }
         if (!genresLoaded && Api.ready()) loadGenres();
     }
 
@@ -343,7 +347,7 @@ public final class PlaylistActivity extends Activity {
     }
 
     private void find() {
-        if (busy) return;
+        if (Work.running) return;
         Prompt parsed = Prompt.parse(prompt.getText().toString().trim());
         parsed.decades.addAll(decades);
         // Typed styles and ticked MusicBrainz genres are both looked up there.
@@ -390,7 +394,7 @@ public final class PlaylistActivity extends Activity {
     }
 
     private void resume() {
-        if (busy) return;
+        if (Work.running) return;
         Cache cache = new Cache(getFilesDir());
         if (cache.lines("G").isEmpty()) {
             status.setText("Nothing to resume.");
@@ -413,15 +417,15 @@ public final class PlaylistActivity extends Activity {
             if (l[4].equals("1")) lookUp.add(l[1]);
         }
         title = cache.lines("T").get(0)[1];
-        tracks = null;
-        PlaylistMaker m = maker = new PlaylistMaker(parsed, ids, 1000, this::say);
+        Work.tracks = null;
+        PlaylistMaker m = new PlaylistMaker(parsed, ids, 1000, Work::say);
         m.cache = cache;
         m.useMusicBrainz(lookUp);
         m.englishOnly = cache.lines("E").get(0)[1].equals("1");
         m.discogsToken = discogsToken.getText().toString().trim();
         getSharedPreferences("qobuz_playlists", MODE_PRIVATE)
                 .edit().putString("discogs", m.discogsToken).apply();
-        run(() -> {
+        run(m, () -> {
             List<PlaylistMaker.Track> result = m.collect();
             StringBuilder summary = new StringBuilder();
             if (m.stoppedBy != null) {
@@ -435,13 +439,13 @@ public final class PlaylistActivity extends Activity {
                     : PlaylistMaker.group(result, 3, title).entrySet()) {
                 summary.append('\n').append(g.getKey()).append(": ").append(g.getValue().size());
             }
-            runOnUiThread(() -> tracks = result);
+            Work.tracks = result;
             say(summary.toString());
         });
     }
 
     private void save() {
-        if (busy) return;
+        if (Work.running) return;
         Cache cache = new Cache(getFilesDir());
         List<PlaylistMaker.Track> saving = new ArrayList<>();
         // A save already under way is finished with exactly the same list and split.
@@ -454,7 +458,7 @@ public final class PlaylistActivity extends Activity {
                 chosenSplit = Integer.parseInt(l[4]);
             }
         } else {
-            if (tracks != null) saving.addAll(tracks);
+            if (Work.tracks != null) saving.addAll(Work.tracks);
             else for (String[] l : cache.lines("S")) {
                 saving.add(new PlaylistMaker.Track(l[1], l[2], Integer.parseInt(l[3])));
                 if (saving.size() == 1000) break;
@@ -467,11 +471,10 @@ public final class PlaylistActivity extends Activity {
         }
         String name = cache.lines("T").isEmpty() ? title : cache.lines("T").get(0)[1];
         int how = chosenSplit;
-        tracks = null;
-        PlaylistMaker m = new PlaylistMaker(Prompt.parse(""), new LinkedHashMap<>(), 1000, this::say);
-        maker = m;
+        Work.tracks = null;
+        PlaylistMaker m = new PlaylistMaker(Prompt.parse(""), new LinkedHashMap<>(), 1000, Work::say);
         m.cache = cache;
-        run(() -> {
+        run(m, () -> {
             m.save(PlaylistMaker.group(saving, how, name));
             say("Saved. Pull to refresh your playlists in Qobuz.");
         });
@@ -484,23 +487,44 @@ public final class PlaylistActivity extends Activity {
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 
-    private interface Job { void run() throws Exception; }
+    private void run(PlaylistMaker job, Work.Task task) {
+        if (android.os.Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
+        }
+        Work.start(getApplicationContext(), job, task);
+        Pill.attach(this);
+        follow();
+    }
 
-    private void run(Job job) {
-        busy = true;
-        keepAwake(true);
-        status.setText("Working... keep this screen open.");
-        worker.execute(() -> {
-            try {
-                job.run();
-            } catch (Exception e) {
-                say("Stopped: " + e.getMessage());
-            } finally {
-                runOnUiThread(() -> {
-                    busy = false;
-                    keepAwake(false);
-                });
+    private final android.os.Handler ticker = new android.os.Handler(android.os.Looper.getMainLooper());
+    private boolean following;
+
+    /** Mirrors the job's messages here while it runs, then shows its result. */
+    private final Runnable tick = new Runnable() {
+        @Override public void run() {
+            status.setText(Work.message);
+            if (Work.running) {
+                ticker.postDelayed(this, 500);
+            } else if (following) {
+                following = false;
+                keepAwake(false);
             }
-        });
+        }
+    };
+
+    private void follow() {
+        if (!following) {
+            following = true;
+            keepAwake(true);
+        }
+        ticker.removeCallbacks(tick);
+        ticker.post(tick);
+    }
+
+    @Override protected void onPause() {
+        super.onPause();
+        ticker.removeCallbacks(tick);
     }
 }

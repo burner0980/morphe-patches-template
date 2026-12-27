@@ -61,7 +61,7 @@ val playlistBuilderPatch = bytecodePatch(
 ) {
     compatibleWith(QOBUZ_PLAYLIST_TARGET)
     extendWith("extensions/extension.mpe")
-    dependsOn(playlistScreen)
+    dependsOn(playlistScreen, backgroundJob)
 
     execute {
         val method = RequestSignerInit.method

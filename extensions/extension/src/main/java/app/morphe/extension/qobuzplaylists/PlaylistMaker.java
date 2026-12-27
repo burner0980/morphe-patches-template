@@ -37,6 +37,7 @@ final class PlaylistMaker {
     Cache cache;
     String stoppedBy; // why a search ended early, or null
     int restored;
+    volatile int shown, goal; // for the progress bar
     boolean englishOnly;
     private final Map<String, Integer> quota = new LinkedHashMap<>(); // exact share per genre
     private final List<Track> spare = new ArrayList<>(); // already downloaded, past a genre's share
@@ -76,7 +77,9 @@ final class PlaylistMaker {
     List<Track> collect() throws Exception {
         quota.putAll(quotas(prompt.genres, target));
         for (String genre : quota.keySet()) found.put(genre, new ArrayList<>());
+        goal = target;
         restore();
+        shown = total;
         try {
             search();
         } catch (Exception e) {
@@ -469,6 +472,7 @@ final class PlaylistMaker {
         }
         found.get(genre).add(made);
         remember(made, artistKey, song, isrc);
+        shown = Math.min(total, target);
         total++;
         return true;
     }
@@ -487,6 +491,9 @@ final class PlaylistMaker {
     /** Picks up where an interrupted save stopped, without making playlists twice. */
     void save(Map<String, List<Track>> groups) throws Exception {
         Map<String, String[]> earlier = cache.saved();
+        int all = 0, before0 = 0;
+        for (List<Track> list : groups.values()) all += list.size();
+        goal = all;
         for (Map.Entry<String, List<Track>> g : groups.entrySet()) {
             String playlist;
             int done = 0;
@@ -502,6 +509,7 @@ final class PlaylistMaker {
                 cache.add("P", g.getKey(), playlist, 0);
             }
             List<Track> tracks = g.getValue();
+            shown = before0 + done;
             for (int from = done; from < tracks.size(); from += 50) {
                 if (cancelled) throw new IllegalStateException("Cancelled");
                 StringBuilder ids = new StringBuilder();
@@ -512,9 +520,11 @@ final class PlaylistMaker {
                 Api.call(true, "playlist/addTracks", "playlist_id", playlist,
                         "track_ids", ids.toString(), "no_duplicate", "true");
                 cache.add("P", g.getKey(), playlist, Math.min(from + 50, tracks.size()));
+                shown = before0 + Math.min(from + 50, tracks.size());
                 progress.say("Saving " + g.getKey() + ": " + Math.min(from + 50, tracks.size())
                         + " of " + tracks.size());
             }
+            before0 += tracks.size();
         }
         cache.clear(); // everything is in Qobuz now
     }
