@@ -28,12 +28,27 @@ public final class DjBridge {
 
     public static void onFactory(Object f) { factory = new WeakReference<>(f); }
 
+    private static boolean startedFresh;
+
+    /**
+     * Once per app process: forget the last session's songs and empty the log. The player
+     * can be rebuilt while the app is running, and that must not wipe anything.
+     */
+    private static void freshStart(Application app) {
+        if (startedFresh) return;
+        startedFresh = true;
+        app.getSharedPreferences("qobuz_dj_session", android.content.Context.MODE_PRIVATE)
+                .edit().clear().apply();
+        DjLog.clear();
+    }
+
     public static void onPlayer(Object player) {
         try {
             Object f = factory.get();
             if (f == null) return;
             Application app = (Application) Qobuz.field(f, "a");
             DjLog.init(app);
+            freshStart(app);
             DjLog.i("--- DJ 2.0 started ---");
             if (mixer != null) mixer.stop();
             mixer = new Mixer(app, f, player);
