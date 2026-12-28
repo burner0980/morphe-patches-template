@@ -37,6 +37,8 @@ final class PlaylistMaker {
     Cache cache;
     String stoppedBy; // why a search ended early, or null
     int restored;
+    private final Map<String, Integer> decadeQuota = new HashMap<>(), decadeCount = new HashMap<>();
+    private boolean anyDecade; // set once short decades have to be made up from others
     volatile int shown, goal; // for the progress bar
     boolean englishOnly;
     private final Map<String, Integer> quota = new LinkedHashMap<>(); // exact share per genre
@@ -73,10 +75,57 @@ final class PlaylistMaker {
         return result;
     }
 
+    /**
+     * Divides each genre's share evenly between the decades, keyed "genre|decade".
+     * Dealing them out in turn keeps both the genres and the decades even overall.
+     */
+    static Map<String, Integer> buckets(Map<String, Integer> genres, java.util.Collection<Integer> decades) {
+        Map<String, Integer> result = new HashMap<>();
+        if (decades.size() < 2) return result; // nothing to balance
+        List<Integer> order = new ArrayList<>(decades);
+        int next = 0;
+        for (Map.Entry<String, Integer> g : genres.entrySet()) {
+            for (int i = 0; i < g.getValue(); i++) {
+                result.merge(g.getKey() + "|" + order.get(next++ % order.size()), 1, Integer::sum);
+            }
+        }
+        return result;
+    }
+
+    private void put(Track t) {
+        found.get(t.genre).add(t);
+        decadeCount.merge(String.valueOf(t.decade), 1, Integer::sum);
+        decadeCount.merge(t.genre + "|" + t.decade, 1, Integer::sum);
+    }
+
+    private boolean decadeFull(Track t) {
+        if (anyDecade || decadeQuota.isEmpty()) return false;
+        String key = t.genre + "|" + t.decade;
+        return decadeCount.getOrDefault(key, 0) >= decadeQuota.getOrDefault(key, 0);
+    }
+
+    /** The spare that best evens things up: a genre still short, then the thinnest decade. */
+    private Track takeSpare() {
+        int best = 0;
+        long bestRank = Long.MAX_VALUE;
+        for (int i = 0; i < spare.size(); i++) {
+            Track t = spare.get(i);
+            boolean genreShort = found.get(t.genre).size() < quota.get(t.genre);
+            long rank = (genreShort ? 0 : 1_000_000)
+                    + decadeCount.getOrDefault(String.valueOf(t.decade), 0);
+            if (rank < bestRank) {
+                bestRank = rank;
+                best = i;
+            }
+        }
+        return spare.remove(best);
+    }
+
     /** Never returns more than the target. */
     List<Track> collect() throws Exception {
         quota.putAll(quotas(prompt.genres, target));
         for (String genre : quota.keySet()) found.put(genre, new ArrayList<>());
+        decadeQuota.putAll(buckets(quota, prompt.decades));
         goal = target;
         restore();
         shown = total;
@@ -97,7 +146,7 @@ final class PlaylistMaker {
             seen.add(l[5]);
             if (!l[6].isEmpty()) seen.add(l[6]);
             perArtist.merge(l[4], 1, Integer::sum);
-            list.add(new Track(l[1], l[2], Integer.parseInt(l[3])));
+            put(new Track(l[1], l[2], Integer.parseInt(l[3])));
             total++;
             restored++;
         }
@@ -129,10 +178,11 @@ final class PlaylistMaker {
             if (found.get(genre).size() >= quota.get(genre)) full.add(genre);
         }
         while (count() < target && !spare.isEmpty()) {
-            Track t = spare.remove(spare.size() - 1);
-            found.get(t.genre).add(t);
+            Track t = takeSpare();
+            put(t);
             remember(t, "", "", "");
         }
+        anyDecade = true; // fill the total even if a decade has run dry
         for (int i = 0; i < full.size() && count() < target; i++) {
             String genre = full.get(i);
             int have = found.get(genre).size();
@@ -472,11 +522,11 @@ final class PlaylistMaker {
         seen.add(song);
         if (!isrc.isEmpty()) seen.add(isrc);
         Track made = new Track(id, genre, year / 10 * 10);
-        if (found.get(genre).size() >= quota.get(genre)) {
-            if (spare.size() < target) spare.add(made); // only used if another genre runs short
+        if (found.get(genre).size() >= quota.get(genre) || decadeFull(made)) {
+            if (spare.size() < 3 * target) spare.add(made); // used if a genre or decade runs short
             return false;
         }
-        found.get(genre).add(made);
+        put(made);
         remember(made, artistKey, song, isrc);
         shown = Math.min(total, target);
         total++;
