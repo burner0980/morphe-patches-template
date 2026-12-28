@@ -116,6 +116,7 @@ public final class PlaylistActivity extends Activity {
             if (Work.running) return;
             new Cache(getFilesDir()).clear();
             Work.tracks = null;
+            Work.say("");
             status.setText("Saved progress removed.");
         });
         status = new TextView(this);
@@ -152,9 +153,11 @@ public final class PlaylistActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         if (overApps != null) overApps.setVisibility(Overlay.allowed(this) ? View.GONE : View.VISIBLE);
-        if (Work.running) {
-            Pill.attach(this);
-            follow();
+        if (Work.running) Pill.attach(this);
+        if (Work.running || following) {
+            follow(); // also when it finished while we were away: show the result once
+        } else if (!Work.message.isEmpty()) {
+            status.setText(Work.message);
         }
         if (!genresLoaded && Api.ready()) loadGenres();
     }
