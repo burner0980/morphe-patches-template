@@ -286,6 +286,70 @@ final class PlaylistMaker {
         return Unwanted.is(track.optString("title"), track.optString("version"), track.optLong("duration"));
     }
 
+    final List<String> notFound = new ArrayList<>();
+
+    /** Matches an exported playlist song by song, keeping its order. */
+    List<Track> importSongs(List<Csv.Row> rows) {
+        List<Track> result = new ArrayList<>();
+        int limit = Math.min(rows.size(), 2000); // Qobuz's playlist limit
+        goal = limit;
+        cache.clear();
+        cache.add("T", title);
+        try {
+            for (int i = 0; i < limit; i++) {
+                if (cancelled) throw new IllegalStateException("Cancelled");
+                Csv.Row row = rows.get(i);
+                JSONObject track = find(row);
+                if (track == null) {
+                    notFound.add(row.artist + " - " + row.title);
+                } else if (seen.add(track.optString("id"))) {
+                    Track made = new Track(track.optString("id"), "Imported", 0);
+                    result.add(made);
+                    cache.add("S", made.id, made.genre, 0, "", "", "");
+                }
+                shown = i + 1;
+                progress.say("Matching " + (i + 1) + " of " + limit + ": " + result.size() + " found");
+            }
+        } catch (Exception e) {
+            stoppedBy = e.getMessage() == null ? e.toString() : e.getMessage();
+        }
+        return result;
+    }
+
+    /** By recording code if the file has one, otherwise exact artist and title. */
+    private JSONObject find(Csv.Row row) throws Exception {
+        if (!row.isrc.isEmpty()) {
+            JSONArray tracks = items(Api.call(false, "catalog/search", "query", row.isrc,
+                    "type", "tracks", "limit", "10"), "tracks");
+            for (int i = 0; i < tracks.length(); i++) {
+                JSONObject track = tracks.getJSONObject(i);
+                if (row.isrc.equalsIgnoreCase(track.optString("isrc")) && usable(track)) return track;
+            }
+        }
+        String lead = row.credits.get(row.credits.size() - 1);
+        JSONArray tracks = items(Api.call(false, "catalog/search", "query", lead + " " + row.title,
+                "type", "tracks", "limit", "15"), "tracks");
+        for (int i = 0; i < tracks.length(); i++) {
+            JSONObject track = tracks.getJSONObject(i);
+            if (usable(track) && Match.same(row.credits, row.title,
+                    artistOf(track, track.optJSONObject("album")),
+                    track.optString("title"), track.optString("version"))) return track;
+        }
+        return null;
+    }
+
+    /** Streamable, and allowed by the same filters as a search. */
+    private boolean usable(JSONObject track) {
+        if (!track.optBoolean("streamable", true) || unwanted(track)) return false;
+        if (!englishOnly) return true;
+        JSONObject album = track.optJSONObject("album");
+        JSONObject g = album == null ? null : album.optJSONObject("genre");
+        return English.likely(track.optString("title"), artistOf(track, album),
+                g == null ? "" : g.optString("name"));
+    }
+
+    String title = "Imported playlist";
+
     /** True if Qobuz has exactly this artist and title, and it was added. */
     private boolean matchOnQobuz(String genre, List<String> credits, String title, int year)
             throws Exception {

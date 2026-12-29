@@ -111,6 +111,13 @@ public final class PlaylistActivity extends Activity {
         overApps = button(list, "Show progress over other apps", () -> startActivity(new android.content.Intent(
                 android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                 android.net.Uri.parse("package:" + getPackageName()))));
+        heading(list, "Import a playlist file (CSV)");
+        button(list, "Choose CSV file", this::chooseCsv);
+        button(list, "Copy not-found list", () -> {
+            android.content.ClipboardManager clipboard =
+                    (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Not found", Work.notFound));
+        });
         button(list, "Resume last search", this::resume);
         button(list, "Discard saved progress", () -> {
             if (Work.running) return;
@@ -464,7 +471,7 @@ public final class PlaylistActivity extends Activity {
             if (Work.tracks != null) saving.addAll(Work.tracks);
             else for (String[] l : cache.lines("S")) {
                 saving.add(new PlaylistMaker.Track(l[1], l[2], Integer.parseInt(l[3])));
-                if (saving.size() == 1000) break;
+                if (saving.size() == 2000) break;
             }
             for (PlaylistMaker.Track t : saving) cache.add("F", t.id, t.genre, t.decade, split);
         }
@@ -481,6 +488,69 @@ public final class PlaylistActivity extends Activity {
             m.save(PlaylistMaker.group(saving, how, name));
             say("Saved. Pull to refresh your playlists in Qobuz.");
         });
+    }
+
+    private static final int PICK_CSV = 41;
+
+    private void chooseCsv() {
+        if (Work.running) return;
+        startActivityForResult(new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(android.content.Intent.CATEGORY_OPENABLE).setType("*/*"), PICK_CSV);
+    }
+
+    @Override protected void onActivityResult(int request, int result, android.content.Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != PICK_CSV || result != RESULT_OK || data == null || Work.running) return;
+        android.net.Uri file = data.getData();
+        String name = displayName(file);
+        boolean englishOnly = english.isChecked();
+        PlaylistMaker m = new PlaylistMaker(Prompt.parse(""), new LinkedHashMap<>(), 2000, Work::say);
+        m.cache = new Cache(getFilesDir());
+        m.title = name;
+        m.englishOnly = englishOnly;
+        title = name;
+        split = 0; // an imported playlist stays as one, in its own order
+        Work.tracks = null;
+        Work.notFound = "";
+        android.content.ContentResolver resolver = getContentResolver();
+        run(m, () -> {
+            java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+            try (java.io.InputStream in = resolver.openInputStream(file)) {
+                byte[] buffer = new byte[8192];
+                for (int n; (n = in.read(buffer)) > 0; ) {
+                    bytes.write(buffer, 0, n);
+                    if (bytes.size() > 5_000_000) throw new java.io.IOException("That file is too large.");
+                }
+            }
+            List<Csv.Row> rows = Csv.songs(new String(bytes.toByteArray(),
+                    java.nio.charset.StandardCharsets.UTF_8));
+            List<PlaylistMaker.Track> found = m.importSongs(rows);
+            Work.tracks = found;
+            Work.notFound = String.join("\n", m.notFound);
+            StringBuilder summary = new StringBuilder();
+            if (m.stoppedBy != null) summary.append("Stopped early: ").append(m.stoppedBy).append("\n\n");
+            summary.append(name).append(": ").append(found.size()).append(" of ").append(rows.size())
+                    .append(" songs matched. Tap Save to create the playlist.");
+            if (!m.notFound.isEmpty()) {
+                summary.append("\n\nNot found or filtered out (").append(m.notFound.size()).append("):\n")
+                        .append(String.join("\n", m.notFound.subList(0, Math.min(50, m.notFound.size()))));
+            }
+            say(summary.toString());
+        });
+    }
+
+    /** The file's name without ".csv", used to name the playlist. */
+    private String displayName(android.net.Uri file) {
+        try (android.database.Cursor c = getContentResolver().query(file,
+                new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                String name = c.getString(0).replaceAll("(?i)\\.csv$", "").replace('_', ' ').trim();
+                if (!name.isEmpty()) return name;
+            }
+        } catch (RuntimeException e) {
+            android.util.Log.w("QobuzPlaylists", "no file name", e);
+        }
+        return "Imported playlist";
     }
 
     /** Call on the main thread, with true when an action starts and false when it ends. */

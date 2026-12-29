@@ -14,6 +14,7 @@ final class Work {
     private static final ExecutorService worker = Executors.newSingleThreadExecutor();
     static volatile boolean running;
     static volatile String message = "";
+    static volatile String notFound = "";
     static volatile PlaylistMaker maker;
     static volatile List<PlaylistMaker.Track> tracks; // found, not yet saved
 
