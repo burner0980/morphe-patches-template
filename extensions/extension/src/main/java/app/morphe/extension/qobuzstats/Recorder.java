@@ -31,6 +31,41 @@ public final class Recorder {
     private static String mediaId;
     private static String[] song; // track, title, artist, album, genre
     private static boolean counted;
+    private static volatile String quality = "0|0|Unknown"; // rate|bits|output
+    private static volatile long qualityAt;
+
+    /** Called on the playback thread for each block of audio; looks once every 2 s. */
+    public static void onAudio(Object sink) {
+        long now = SystemClock.elapsedRealtime();
+        if (now - qualityAt < 2000 || app == null) return;
+        qualityAt = now;
+        try {
+            Object config = field(sink, "q");
+            if (config == null) config = field(sink, "p");
+            if (config == null) return;
+            Object format = field(config, "a");
+            if (!"audio/raw".equals(field(format, "p"))) return;
+            int encoding = (Integer) field(format, "M");
+            int bits = encoding == 2 ? 16 : encoding == 21 ? 24 : encoding == 4 || encoding == 22 ? 32 : 0;
+            quality = field(format, "L") + "|" + bits + "|" + output();
+        } catch (Throwable t) {
+            Log.w("QobuzStats", "format unknown", t);
+        }
+    }
+
+    /** The most specific output connected, which is where Android normally sends music. */
+    private static String output() {
+        android.media.AudioManager audio =
+                (android.media.AudioManager) app.getSystemService(Context.AUDIO_SERVICE);
+        String found = "Phone speaker";
+        for (android.media.AudioDeviceInfo d : audio.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)) {
+            int type = d.getType();
+            if (type == 11 || type == 22) return "USB DAC or headset";
+            if (type == 8) found = "Bluetooth";
+            else if (type == 3 || type == 4) found = "Wired headphones";
+        }
+        return found;
+    }
 
     public static void onApp(Application application) { app = application; }
 
@@ -58,7 +93,9 @@ public final class Recorder {
         if (app == null || song == null) return;
         StringBuilder line = new StringBuilder(kind).append('\t').append(System.currentTimeMillis());
         for (String part : song) line.append('\t').append(part.replace('\t', ' ').replace('\n', ' '));
-        line.append('\t').append(seconds).append('\n');
+        line.append('\t').append(seconds);
+        if (kind.equals("L")) line.append('\t').append(quality);
+        line.append('\n');
         try (Writer out = new OutputStreamWriter(new FileOutputStream(file(app), true),
                 StandardCharsets.UTF_8)) {
             out.write(line.toString());
@@ -94,6 +131,10 @@ public final class Recorder {
         lastPosition = position;
         if (!id.equals(mediaId) || again) {
             flush();
+            // Left after a few seconds without counting as a play: a skip.
+            if (!id.equals(mediaId) && song != null && !counted && listened >= 1000 && listened < 30_000) {
+                write("K", 0);
+            }
             Object metadata = field(item, "d");
             Object title = field(metadata, "a");
             if (title == null) return; // still loading

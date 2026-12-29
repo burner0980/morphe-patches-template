@@ -23,6 +23,12 @@ private object StatsAppCreate : Fingerprint(
     returnType = "V", parameters = listOf(),
 )
 
+/** DefaultAudioSink.handleBuffer, read for the sample rate and bit depth. */
+private object StatsAudio : Fingerprint(
+    definingClass = "Llr4;", name = "m", returnType = "Z",
+    parameters = listOf("I", "J", "Ljava/nio/ByteBuffer;"),
+)
+
 /** Local player wrapper. p1 is the ExoPlayer. */
 private object StatsPlayerInit : Fingerprint(definingClass = "Ljo9;", name = "<init>")
 
@@ -91,6 +97,9 @@ val listeningStatsPatch = bytecodePatch(
     execute {
         StatsAppCreate.method.addInstructions(
             0, "invoke-static/range { p0 .. p0 }, $RECORDER->onApp(Landroid/app/Application;)V",
+        )
+        StatsAudio.method.addInstructions(
+            0, "invoke-static/range { p0 .. p0 }, $RECORDER->onAudio(Ljava/lang/Object;)V",
         )
         StatsPlayerInit.method.addInstructions(
             0, "invoke-static/range { p1 .. p1 }, $RECORDER->onPlayer(Ljava/lang/Object;)V",

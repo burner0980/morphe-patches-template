@@ -1,6 +1,13 @@
 package app.morphe.extension.qobuzstats;
 
 import android.app.Activity;
+import java.util.Calendar;
+import android.widget.HorizontalScrollView;
+import android.view.Gravity;
+import android.graphics.Paint;
+import android.graphics.Color;
+import android.graphics.Canvas;
+import android.graphics.Bitmap;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
@@ -24,11 +31,13 @@ public final class StatsActivity extends Activity {
     private static final String[] PERIODS = {"Last 7 days", "Last 30 days", "Last year", "All time"};
     private static final long[] DAYS = {7, 30, 365, 0};
     private static final String[] WEEK = {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"};
-    private static final int EXPORT = 51;
+    private static final String[] PAGES = {"Overview", "Charts", "Calendar", "History", "Audio", "Discover", "For you"};
+    private static final int EXPORT = 51, CARD = 52;
     private LinearLayout report;
     private Button period, clear;
-    private int chosen = 1;
+    private int chosen = 1, page, monthsBack;
     private boolean confirming;
+    private Report last;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -37,6 +46,18 @@ public final class StatsActivity extends Activity {
         list.setOrientation(LinearLayout.VERTICAL);
         list.setPadding(48, 48, 48, 48);
 
+        LinearLayout tabs = new LinearLayout(this);
+        tabs.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < PAGES.length; i++) {
+            final int which = i;
+            button(tabs, PAGES[i], () -> {
+                page = which;
+                if (last != null) show(last);
+            });
+        }
+        HorizontalScrollView across = new HorizontalScrollView(this);
+        across.addView(tabs);
+        list.addView(across);
         period = button(list, PERIODS[chosen], () -> {
             chosen = (chosen + 1) % PERIODS.length;
             period.setText(PERIODS[chosen]);
@@ -45,9 +66,7 @@ public final class StatsActivity extends Activity {
         report = new LinearLayout(this);
         report.setOrientation(LinearLayout.VERTICAL);
         list.addView(report);
-        button(list, "Export as CSV", () -> startActivityForResult(
-                new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                        .setType("text/csv").putExtra(Intent.EXTRA_TITLE, "qobuz-listening.csv"), EXPORT));
+        button(list, "Export as CSV", () -> create("text/csv", "qobuz-listening.csv", EXPORT));
         clear = button(list, "Delete all statistics", () -> {
             if (!confirming) {
                 confirming = true;
@@ -66,6 +85,11 @@ public final class StatsActivity extends Activity {
         setContentView(scroll);
     }
 
+    private void create(String type, String name, int request) {
+        startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType(type).putExtra(Intent.EXTRA_TITLE, name), request);
+    }
+
     @Override protected void onResume() {
         super.onResume();
         refresh();
@@ -81,30 +105,210 @@ public final class StatsActivity extends Activity {
     }
 
     private void show(Report r) {
+        last = r;
         report.removeAllViews();
-        if (r.seconds == 0) {
-            text("Nothing recorded for this period yet. Play some music, then come back.", 15);
+        if (r.calendar.isEmpty()) {
+            text("Nothing recorded yet. Play some music, then come back.", 15);
             return;
         }
+        switch (page) {
+            case 0: overview(r); break;
+            case 1: charts(r); break;
+            case 2: calendar(r); break;
+            case 3: history(r); break;
+            case 4: audio(r); break;
+            case 5: discover(r); break;
+            default: forYou(r);
+        }
+    }
+
+    private void overview(Report r) {
         text(Report.time(r.seconds), 34);
         text(r.plays + " plays  ·  " + r.tracks.size() + " songs  ·  " + r.artists.size()
                 + " artists  ·  " + r.streak + " day streak", 14);
+        if (chosen != 3) {
+            text("Against the period before", 19);
+            text("Time: " + Report.change(r.seconds, r.previousSeconds) + "\nPlays: "
+                    + Report.change(r.plays, r.previousPlays) + "\nArtists: "
+                    + Report.change(r.artists.size(), r.previousArtists.size()), 14);
+        }
+        text("Insights", 19);
+        String insights = r.sessions + " sessions, longest " + Report.time(r.longestSession)
+                + "\nSkips: " + r.skips
+                + "\nAlbum runs (3+ songs in a row): " + r.albumRuns;
+        if (r.biggestDay > 0) insights += "\nBiggest day: " + date(r.biggestDay) + ", " + Report.time(r.biggestDaySeconds);
+        if (r.repeatCount > 1) insights += "\nMost repeated in a day: " + r.repeated + " (" + r.repeatCount + " times)";
+        text(insights, 14);
         ranking("Top artists", r.byArtist);
         ranking("Top songs", r.byTrack);
         ranking("Top albums", r.byAlbum);
         ranking("Top genres", r.byGenre);
+    }
 
-        text("By day", 19);
+    private static String date(int day) {
+        return String.format(Locale.ROOT, "%04d-%02d-%02d", day / 10000, day / 100 % 100, day % 100);
+    }
+
+    private void charts(Report r) {
+        series("By day of the week", WEEK, r.byDay);
+        String[] hours = new String[24];
+        for (int i = 0; i < 24; i++) hours[i] = String.format(Locale.ROOT, "%02d:00", i);
+        series("By hour", hours, r.byHour);
+        text("By month", 19);
         double most = 0;
-        for (double v : r.byDay) most = Math.max(most, v);
-        for (int i = 0; i < 7; i++) bar(WEEK[i], r.byDay[i], most);
-
-        text("By hour", 19);
-        most = 0;
-        for (double v : r.byHour) most = Math.max(most, v);
-        for (int i = 0; i < 24; i++) {
-            if (r.byHour[i] > 0) bar(String.format(Locale.ROOT, "%02d:00", i), r.byHour[i], most);
+        for (double v : r.months.values()) most = Math.max(most, v);
+        int shown = 0;
+        for (Map.Entry<Integer, Double> m : r.months.descendingMap().entrySet()) {
+            if (++shown > 12) break;
+            bar(String.format(Locale.ROOT, "%d-%02d", m.getKey() / 100, m.getKey() % 100), m.getValue(), most);
         }
+    }
+
+    private void series(String title, String[] labels, double[] values) {
+        text(title, 19);
+        double most = 0;
+        for (double v : values) most = Math.max(most, v);
+        for (int i = 0; i < values.length; i++) if (values[i] > 0) bar(labels[i], values[i], most);
+    }
+
+    /** A month grid; the brighter the square, the longer that day's listening. */
+    private void calendar(Report r) {
+        Calendar c = Calendar.getInstance();
+        c.set(Calendar.DAY_OF_MONTH, 1);
+        c.add(Calendar.MONTH, -monthsBack);
+        text(new SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(c.getTime()), 22);
+        LinearLayout nav = new LinearLayout(this);
+        nav.setOrientation(LinearLayout.HORIZONTAL);
+        button(nav, "< Earlier", () -> { monthsBack++; show(last); });
+        button(nav, "Later >", () -> { if (monthsBack > 0) monthsBack--; show(last); });
+        report.addView(nav);
+        double most = 1, total = 0;
+        int month = Report.day(c) / 100;
+        for (Map.Entry<Integer, Double> d : r.calendar.entrySet()) {
+            if (d.getKey() / 100 != month) continue;
+            most = Math.max(most, d.getValue());
+            total += d.getValue();
+        }
+        int blank = (c.get(Calendar.DAY_OF_WEEK) + 5) % 7, days = c.getActualMaximum(Calendar.DAY_OF_MONTH);
+        week(WEEK, null);
+        for (int cell = 0; cell < blank + days; cell += 7) {
+            String[] labels = new String[7];
+            float[] strength = new float[7];
+            for (int i = 0; i < 7; i++) {
+                int number = cell + i - blank + 1;
+                if (number < 1 || number > days) {
+                    labels[i] = "";
+                    continue;
+                }
+                labels[i] = String.valueOf(number);
+                Double v = r.calendar.get(month * 100 + number);
+                strength[i] = v == null ? 0 : (float) (0.25 + 0.75 * v / most);
+            }
+            week(labels, strength);
+        }
+        text("This month: " + Report.time(total), 15);
+    }
+
+    private void week(String[] labels, float[] strength) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < 7; i++) {
+            TextView t = new TextView(this);
+            t.setText(labels[i]);
+            t.setGravity(Gravity.CENTER);
+            t.setPadding(0, 20, 0, 20);
+            if (strength != null && strength[i] > 0) {
+                t.setBackgroundColor(Color.argb((int) (255 * strength[i]), 0x3e, 0xa6, 0xff));
+            }
+            row.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        }
+        report.addView(row);
+    }
+
+    private void history(Report r) {
+        text("Latest plays (up to 100)", 19);
+        SimpleDateFormat format = new SimpleDateFormat("d MMM HH:mm", Locale.getDefault());
+        StringBuilder all = new StringBuilder();
+        for (String line : r.recent) {
+            int tab = line.indexOf('\t');
+            all.append(format.format(new Date(Long.parseLong(line.substring(0, tab))))).append("  ")
+                    .append(line.substring(tab + 1)).append("\n\n");
+        }
+        text(all.length() == 0 ? "No plays in this period." : all.toString(), 14);
+    }
+
+    private void audio(Report r) {
+        if (r.knownQuality == 0) {
+            text("No audio format recorded in this period yet.", 15);
+        } else {
+            text(Math.round(r.hiRes * 100 / r.knownQuality) + "% hi-res", 34);
+            text("Above 48 kHz or 16-bit, as decoded on the phone. Android may still resample it.", 13);
+            ranking("Formats", r.byQuality);
+        }
+        ranking("Outputs", r.byOutput);
+    }
+
+    private void discover(Report r) {
+        text(r.newArtists.size() + " new artists, " + r.newSongs.size() + " new songs", 22);
+        text("New means first seen since statistics began.", 13);
+        listed("New artists", r.newArtists);
+        listed("New songs", r.newSongs);
+    }
+
+    private void forYou(Report r) {
+        text("Your listening personality", 19);
+        text(String.join("\n\n", r.personality()), 15);
+        listed("Rediscover: loved, but not played for a month", r.rediscover);
+        if (!r.byArtist.isEmpty()) {
+            List<Map.Entry<String, Double>> artists = Report.top(r.byArtist, 3);
+            StringBuilder ideas = new StringBuilder("Play more from: ");
+            for (Map.Entry<String, Double> a : artists) ideas.append(a.getKey()).append(", ");
+            ideas.setLength(ideas.length() - 2);
+            if (!r.byGenre.isEmpty()) {
+                ideas.append("\n\nIn the playlist builder, try: ");
+                for (Map.Entry<String, Double> g : Report.top(r.byGenre, 3)) ideas.append(g.getKey()).append(", ");
+                ideas.setLength(ideas.length() - 2);
+            }
+            text("Ideas", 19);
+            text(ideas.toString(), 15);
+        }
+        button(report, "Share as text", () -> startActivity(Intent.createChooser(
+                new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, summary(last)),
+                "Share statistics")));
+        button(report, "Save share card (image)", () -> create("image/png", "qobuz-stats.png", CARD));
+    }
+
+    private void listed(String title, List<String> items) {
+        if (items.isEmpty()) return;
+        text(title, 19);
+        text(String.join("\n", items.subList(0, Math.min(25, items.size()))), 14);
+    }
+
+    private String summary(Report r) {
+        StringBuilder s = new StringBuilder("My listening, " + PERIODS[chosen].toLowerCase(Locale.ROOT) + "\n\n")
+                .append(Report.time(r.seconds)).append(", ").append(r.plays).append(" plays\n");
+        int i = 0;
+        for (Map.Entry<String, Double> a : Report.top(r.byArtist, 5)) s.append('\n').append(++i).append(". ").append(a.getKey());
+        return s.toString();
+    }
+
+    /** A 1080 x 1350 picture of the summary. */
+    private Bitmap card(Report r) {
+        Bitmap bitmap = Bitmap.createBitmap(1080, 1350, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bitmap);
+        canvas.drawColor(0xff000000);
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        int y = 130;
+        for (String line : summary(r).split("\n")) {
+            paint.setColor(y == 130 ? 0xff3ea6ff : 0xffffffff);
+            paint.setTextSize(48);
+            // Long names shrink to fit the card.
+            float width = paint.measureText(line);
+            if (width > 920) paint.setTextSize(48 * 920 / width);
+            canvas.drawText(line, 80, y, paint);
+            y += 92;
+        }
+        return bitmap;
     }
 
     private void ranking(String title, Map<String, Double> map) {
@@ -153,14 +357,23 @@ public final class StatsActivity extends Activity {
     /** One row per counted play. */
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request != EXPORT || result != RESULT_OK || data == null) return;
+        if (result != RESULT_OK || data == null) return;
         Uri target = data.getData();
+        if (request == CARD && last != null) {
+            try (OutputStream out = getContentResolver().openOutputStream(target)) {
+                card(last).compress(Bitmap.CompressFormat.PNG, 100, out);
+            } catch (IOException e) {
+                text("Could not save the card: " + e.getMessage(), 14);
+            }
+            return;
+        }
+        if (request != EXPORT) return;
         new Thread(() -> {
             StringBuilder csv = new StringBuilder("Played at,Track Name,Artist Name(s),Album,Genre\n");
             SimpleDateFormat date = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US);
             for (String line : Recorder.read(this)) {
                 String[] f = line.split("\t", -1);
-                if (f.length != 8 || !f[0].equals("P")) continue;
+                if (f.length < 8 || !f[0].equals("P")) continue;
                 csv.append(date.format(new Date(Long.parseLong(f[1]))));
                 for (int i = 3; i <= 6; i++) csv.append(",\"").append(f[i].replace("\"", "\"\"")).append('"');
                 csv.append('\n');
