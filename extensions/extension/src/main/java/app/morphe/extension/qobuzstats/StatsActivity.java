@@ -36,6 +36,24 @@ public final class StatsActivity extends Activity {
     private int chosen = 1, page, monthsBack;
     private boolean confirming;
     private Report last;
+    private ScrollView scroll;
+    private int request;          // newest refresh asked for
+    private long shownLength = -1; // size of the file when last read
+    private final android.os.Handler ticker = new android.os.Handler(android.os.Looper.getMainLooper());
+
+    /** Picks up new listening while the page is open. */
+    private final Runnable tick = new Runnable() {
+        @Override public void run() {
+            // Not on "For you", where it would throw away a card on screen.
+            if (page != 6 && Recorder.file(StatsActivity.this).length() != shownLength) refresh();
+            ticker.postDelayed(this, 15_000);
+        }
+    };
+
+    @Override protected void onPause() {
+        super.onPause();
+        ticker.removeCallbacks(tick);
+    }
     private LinearLayout tabs;
 
     @Override protected void onCreate(Bundle saved) {
@@ -43,7 +61,6 @@ public final class StatsActivity extends Activity {
         setTitle("Qobuz Stats");
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
-        list.setPadding(48, 48, 48, 48);
 
         tabs = new LinearLayout(this);
         tabs.setOrientation(LinearLayout.HORIZONTAL);
@@ -51,14 +68,19 @@ public final class StatsActivity extends Activity {
             final int which = i;
             button(tabs, PAGES[i], () -> {
                 page = which;
+                scroll.scrollTo(0, 0);
                 if (last != null) show(last);
             });
         }
         HorizontalScrollView across = new HorizontalScrollView(this);
         across.addView(tabs);
-        list.addView(across);
+        float dp = getResources().getDisplayMetrics().density;
+        LinearLayout pinned = new LinearLayout(this);
+        pinned.setOrientation(LinearLayout.VERTICAL);
+        pinned.setPadding((int) (16 * dp), (int) (8 * dp), (int) (16 * dp), (int) (4 * dp));
+        pinned.addView(across);
         tabs.getChildAt(0).setSelected(true);
-        period = button(list, PERIODS[chosen], () -> {
+        period = button(pinned, PERIODS[chosen], () -> {
             chosen = (chosen + 1) % PERIODS.length;
             period.setText(PERIODS[chosen]);
             refresh();
@@ -79,10 +101,14 @@ public final class StatsActivity extends Activity {
             refresh();
         });
 
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFitsSystemWindows(true);
+        list.setPadding((int) (16 * dp), 0, (int) (16 * dp), (int) (24 * dp));
+        scroll = new ScrollView(this);
         scroll.addView(list);
-        setContentView(scroll);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.addView(pinned);
+        root.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
+        setContentView(root);
         app.morphe.extension.qobuzui.Ui.apply(this);
     }
 
@@ -94,14 +120,24 @@ public final class StatsActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         refresh();
+        ticker.removeCallbacks(tick);
+        ticker.postDelayed(tick, 15_000);
     }
 
     private void refresh() {
         long now = System.currentTimeMillis();
         long since = DAYS[chosen] == 0 ? 0 : now - DAYS[chosen] * 86_400_000L;
+        int mine = ++request;
         new Thread(() -> {
+            long length = Recorder.file(this).length();
             Report r = Report.of(Recorder.read(this), since, now);
-            runOnUiThread(() -> show(r));
+            runOnUiThread(() -> {
+                if (mine != request) return; // an older, slower read must not win
+                shownLength = length;
+                int at = scroll.getScrollY();
+                show(r);
+                scroll.post(() -> scroll.scrollTo(0, at));
+            });
         }).start();
     }
 
@@ -128,12 +164,7 @@ public final class StatsActivity extends Activity {
         text(Report.time(r.seconds), 34);
         text(r.plays + " plays  ·  " + r.tracks.size() + " songs  ·  " + r.artists.size()
                 + " artists  ·  " + r.streak + " day streak", 14);
-        if (chosen != 3) {
-            text("Against the period before", 19);
-            text("Time: " + Report.change(r.seconds, r.previousSeconds) + "\nPlays: "
-                    + Report.change(r.plays, r.previousPlays) + "\nArtists: "
-                    + Report.change(r.artists.size(), r.previousArtists.size()), 14);
-        }
+        if (chosen != 3) comparison(r);
         text("Insights", 19);
         String insights = r.sessions + " sessions, longest " + Report.time(r.longestSession)
                 + "\nSkips: " + r.skips
@@ -145,6 +176,27 @@ public final class StatsActivity extends Activity {
         ranking("Top songs", r.byTrack);
         ranking("Top albums", r.byAlbum);
         ranking("Top genres", r.byGenre);
+    }
+
+    /** Both figures side by side, or why there is nothing to set them against. */
+    private void comparison(Report r) {
+        long span = DAYS[chosen] * 86_400_000L, start = System.currentTimeMillis() - span;
+        String days = DAYS[chosen] == 365 ? "year" : DAYS[chosen] + " days";
+        text("Against the " + days + " before", 19);
+        if (r.previousPlays == 0 && r.previousSeconds == 0) {
+            SimpleDateFormat format = new SimpleDateFormat("d MMM yyyy", Locale.getDefault());
+            // Comparison needs listening from before this period began.
+            text("Nothing to compare yet. Statistics began on " + format.format(new Date(r.first))
+                    + ", and this compares with " + format.format(new Date(start - span)) + " to "
+                    + format.format(new Date(start)) + ".", 14);
+            return;
+        }
+        String note = r.first > start - span ? "\nThe earlier period is only partly recorded." : "";
+        text("Time: " + Report.time(r.seconds) + " against " + Report.time(r.previousSeconds)
+                + " (" + Report.change(r.seconds, r.previousSeconds) + ")\nPlays: " + r.plays + " against "
+                + r.previousPlays + " (" + Report.change(r.plays, r.previousPlays) + ")\nArtists: "
+                + r.artists.size() + " against " + r.previousArtists.size() + " ("
+                + Report.change(r.artists.size(), r.previousArtists.size()) + ")" + note, 14);
     }
 
     private static String date(int day) {

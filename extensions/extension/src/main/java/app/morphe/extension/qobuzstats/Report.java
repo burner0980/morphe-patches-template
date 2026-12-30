@@ -19,6 +19,7 @@ final class Report {
     int plays, previousPlays, skips, streak, sessions, albumRuns, repeatCount;
     double longestSession, biggestDaySeconds;
     int biggestDay; // yyyymmdd
+    long first;     // when recording began
     String repeated = "";
     final Set<String> tracks = new HashSet<>(), artists = new HashSet<>(), previousArtists = new HashSet<>();
     final Map<String, Double> byArtist = new HashMap<>(), byAlbum = new HashMap<>(), byGenre = new HashMap<>(),
@@ -58,6 +59,7 @@ final class Report {
             } catch (NumberFormatException e) {
                 continue;
             }
+            if (r.first == 0 || time < r.first) r.first = time;
             c.setTimeInMillis(time);
             String kind = f[0], song = f[3] + " / " + f[4], artist = f[4];
             boolean in = time >= since, earlier = since != 0 && time >= before && time < since;

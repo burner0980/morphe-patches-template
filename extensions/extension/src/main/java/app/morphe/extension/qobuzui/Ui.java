@@ -20,6 +20,7 @@ import android.widget.EditText;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -116,7 +117,7 @@ public final class Ui {
         styled.put(title, true);
         frame.addView(title);
         // Line the content up with the title, as Qobuz's screens do.
-        if (screen instanceof ViewGroup && ((ViewGroup) screen).getChildCount() > 0) {
+        if (screen instanceof ScrollView && ((ViewGroup) screen).getChildCount() > 0) {
             ((ViewGroup) screen).getChildAt(0).setPadding(px(16), px(8), px(16), px(24));
         }
         frame.addView(screen, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
@@ -144,7 +145,10 @@ public final class Ui {
     }
 
     private void styleOne(View view) {
-        if (view instanceof CompoundButton) { // switches and tick boxes
+        if (view instanceof ScrollView || view instanceof HorizontalScrollView) {
+            view.setVerticalScrollBarEnabled(false); // Qobuz's screens show none
+            view.setHorizontalScrollBarEnabled(false);
+        } else if (view instanceof CompoundButton) { // switches and tick boxes
             CompoundButton box = (CompoundButton) view;
             box.setTextColor(PRIMARY);
             box.setTypeface(regular);
