@@ -23,6 +23,8 @@ final class Report {
     final Set<String> tracks = new HashSet<>(), artists = new HashSet<>(), previousArtists = new HashSet<>();
     final Map<String, Double> byArtist = new HashMap<>(), byAlbum = new HashMap<>(), byGenre = new HashMap<>(),
             byTrack = new HashMap<>(), byQuality = new HashMap<>(), byOutput = new HashMap<>();
+    /** For a song, or "artist:name", an album of theirs, to borrow its cover. */
+    final Map<String, String> albumOf = new HashMap<>();
     final List<String> newArtists = new ArrayList<>(), newSongs = new ArrayList<>(), rediscover = new ArrayList<>(),
             recent = new ArrayList<>();
     final TreeMap<Integer, Double> calendar = new TreeMap<>(), months = new TreeMap<>(); // all history
@@ -69,6 +71,10 @@ final class Report {
                 add(r.byAlbum, f[5].isEmpty() ? "" : f[5] + " / " + artist, value);
                 add(r.byGenre, f[6], value);
                 add(r.byTrack, song, value);
+                if (!f[5].isEmpty()) {
+                    r.albumOf.put(song, f[5] + " / " + artist);
+                    r.albumOf.put("artist:" + artist, f[5] + " / " + artist);
+                }
                 int hour = c.get(Calendar.HOUR_OF_DAY), weekday = (c.get(Calendar.DAY_OF_WEEK) + 5) % 7;
                 r.byHour[hour] += value;
                 r.byDay[weekday] += value;

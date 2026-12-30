@@ -146,6 +146,9 @@ public final class Recorder {
                     text(extras, "android.media.metadata.GENRE", "")};
             listened = 0;
             counted = false;
+            if (!song[3].isEmpty()) { // album: keep its cover for the stats page
+                Art.keep(app, song[3] + " / " + song[2], (android.net.Uri) field(metadata, "n"));
+            }
             return;
         }
         if (!playing) {

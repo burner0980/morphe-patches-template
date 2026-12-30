@@ -3,6 +3,7 @@ package app.morphe.extension.qobuzstats;
 import android.app.Activity;
 import java.util.Calendar;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.view.Gravity;
 import android.graphics.Paint;
 import android.graphics.Color;
@@ -317,8 +318,46 @@ public final class StatsActivity extends Activity {
         List<Map.Entry<String, Double>> top = Report.top(map, 10);
         double most = top.get(0).getValue();
         for (int i = 0; i < top.size(); i++) {
-            bar((i + 1) + ". " + top.get(i).getKey(), top.get(i).getValue(), most);
+            String name = top.get(i).getKey(), label = (i + 1) + ". " + name;
+            double value = top.get(i).getValue();
+            if (map == last.byArtist) {
+                pictureBar(label, value, most, "artist", name, last.albumOf.get("artist:" + name));
+            } else if (map == last.byAlbum) {
+                pictureBar(label, value, most, "album", name, null);
+            } else if (map == last.byTrack && last.albumOf.containsKey(name)) {
+                pictureBar(label, value, most, "album", last.albumOf.get(name), null);
+            } else {
+                bar(label, value, most);
+            }
         }
+    }
+
+    /** A bar with a picture beside it. fallback is an album to borrow if there is no other. */
+    private void pictureBar(String label, double value, double most, String kind, String name,
+            String fallback) {
+        ImageView picture = new ImageView(this);
+        picture.setBackgroundColor(0x33808080); // shown until, or unless, a picture arrives
+        picture.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(0, 16, 0, 0);
+        int size = Math.round(52 * getResources().getDisplayMetrics().density);
+        row.addView(picture, new LinearLayout.LayoutParams(size, size, 0));
+        LinearLayout beside = new LinearLayout(this);
+        beside.setOrientation(LinearLayout.VERTICAL);
+        beside.setPadding(24, 0, 0, 0);
+        row.addView(beside, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        report.addView(row);
+        LinearLayout outer = report;
+        report = beside; // draw the label and bar next to the picture
+        bar(label, value, most);
+        report = outer;
+        Art.worker.execute(() -> {
+            Bitmap found = Art.load(this, kind, name);
+            if (found == null && fallback != null) found = Art.load(this, "album", fallback);
+            Bitmap result = found;
+            if (result != null) runOnUiThread(() -> picture.setImageBitmap(result));
+        });
     }
 
     /** A label over a bar whose length is its share of the largest. */

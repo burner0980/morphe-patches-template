@@ -2,11 +2,14 @@ package app.morphe.patches.qobuz.stats
 
 import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
+import app.morphe.patcher.extensions.InstructionExtensions.instructions
 import app.morphe.patcher.patch.ApkFileType
 import app.morphe.patcher.patch.AppTarget
 import app.morphe.patcher.patch.Compatibility
 import app.morphe.patcher.patch.bytecodePatch
 import app.morphe.patcher.patch.resourcePatch
+import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
+import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import org.w3c.dom.Element
 
 private const val RECORDER = "Lapp/morphe/extension/qobuzstats/Recorder;"
@@ -28,6 +31,9 @@ private object StatsAudio : Fingerprint(
     definingClass = "Llr4;", name = "m", returnType = "Z",
     parameters = listOf("I", "J", "Ljava/nio/ByteBuffer;"),
 )
+
+/** Qobuz's request signer, used to look up pictures with your sign-in. */
+private object StatsSignerInit : Fingerprint(definingClass = "Luy1;", name = "<init>")
 
 /** Local player wrapper. p1 is the ExoPlayer. */
 private object StatsPlayerInit : Fingerprint(definingClass = "Ljo9;", name = "<init>")
@@ -100,6 +106,17 @@ val listeningStatsPatch = bytecodePatch(
         )
         StatsAudio.method.addInstructions(
             0, "invoke-static/range { p0 .. p0 }, $RECORDER->onAudio(Ljava/lang/Object;)V",
+        )
+        val signer = StatsSignerInit.method
+        val superCall = signer.instructions.indexOfFirst {
+            val ref = (it as? ReferenceInstruction)?.reference as? MethodReference
+            ref?.name == "<init>" && ref.definingClass == "Ljava/lang/Object;"
+        }
+        check(superCall >= 0) { "super() call not found" }
+        signer.addInstructions(
+            superCall + 1,
+            "invoke-static/range { p0 .. p0 }, " +
+                "Lapp/morphe/extension/qobuzstats/Art;->onAuth(Ljava/lang/Object;)V",
         )
         StatsPlayerInit.method.addInstructions(
             0, "invoke-static/range { p1 .. p1 }, $RECORDER->onPlayer(Ljava/lang/Object;)V",
