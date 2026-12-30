@@ -24,83 +24,41 @@ import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
 
-import java.lang.reflect.Field;
 import java.util.WeakHashMap;
 
 /**
- * Gives the extra screens Qobuz's look. Colours, fonts and icons are read from the app
- * they are patched into, so nothing of Qobuz's is copied into this project.
+ * Gives the extra screens Qobuz's look. Fonts and icons are read from the app they are
+ * patched into, so none of Qobuz's files are copied into this project.
  */
 public final class Ui {
     private static final String PACKAGE = "app.morphe.extension.";
 
-    // Fallbacks, replaced by the app's own palette when it can be read.
-    private static int surface = 0xff000000, card = 0xff191919, primary = 0xffffffff,
-            secondary = 0xffa3a3a3, accent = 0xff3da8fe, line = 0xff333333,
-            buttonBack = 0xffffffff, buttonText = 0xff000000;
-    private static boolean loaded;
+    // Qobuz's dark theme, measured from the app's own screens.
+    private static final int SURFACE = 0xff121212, CARD = 0xff242424, BORDER = 0xff323232,
+            PRIMARY = 0xffffffff, SECONDARY = 0xffbdbdbd, TRACK = 0xff424242, GOLD = 0xffffcb75;
 
     private final Activity activity;
     private final float dp;
-    private final Typeface regular, semi, heading;
+    private final Typeface regular, semi, bold;
     private final WeakHashMap<View, Boolean> styled = new WeakHashMap<>();
 
-    public static int accent() { return accent; }
+    public static int accent() { return GOLD; }
 
     private Ui(Activity activity) {
         this.activity = activity;
         this.dp = activity.getResources().getDisplayMetrics().density;
-        regular = font("qobuz_sans_regular", Typeface.DEFAULT);
+        regular = font("qobuz_sans_medium", Typeface.DEFAULT);
         semi = font("qobuz_sans_semi_bold", Typeface.DEFAULT_BOLD);
-        heading = font("playfair_display_bold", semi);
+        bold = font("qobuz_sans_bold", semi);
     }
 
     /** Call at the end of onCreate, after setContentView. A failure leaves the plain screen. */
     public static void apply(Activity activity) {
         try {
-            palette();
             new Ui(activity).build();
         } catch (Throwable t) {
             Log.w("QobuzUi", "theme not applied", t);
         }
-    }
-
-    /** Qobuz's dark palette: Compose colours, ARGB in the upper half of a long. */
-    private static void palette() {
-        if (loaded) return;
-        loaded = true;
-        try {
-            Class<?> holder = Class.forName("me3", true, Ui.class.getClassLoader());
-            Object dark = null;
-            int darkest = Integer.MAX_VALUE;
-            for (String name : new String[]{"a", "b", "c"}) {
-                Field f = holder.getDeclaredField(name);
-                f.setAccessible(true);
-                Object palette = f.get(null);
-                int c = colour(palette, "a");
-                int light = (c >> 16 & 255) + (c >> 8 & 255) + (c & 255);
-                if (light < darkest) {
-                    darkest = light;
-                    dark = palette;
-                }
-            }
-            surface = colour(dark, "a") | 0xff000000;
-            card = colour(dark, "b") | 0xff000000;
-            primary = colour(dark, "l");
-            secondary = colour(dark, "m");
-            accent = colour(dark, "o");
-            line = colour(dark, "C");
-            buttonBack = colour(dark, "v0");
-            buttonText = colour(dark, "y0");
-        } catch (Throwable t) {
-            Log.w("QobuzUi", "using default colours", t);
-        }
-    }
-
-    private static int colour(Object palette, String field) throws ReflectiveOperationException {
-        Field f = palette.getClass().getDeclaredField(field);
-        f.setAccessible(true);
-        return (int) (f.getLong(palette) >>> 32);
     }
 
     private int resource(String name, String type) {
@@ -118,6 +76,12 @@ public final class Ui {
 
     private int px(float value) { return Math.round(value * dp); }
 
+    private GradientDrawable outlined(int fill, float radius) {
+        GradientDrawable d = round(fill, radius);
+        d.setStroke(px(1), BORDER);
+        return d;
+    }
+
     private GradientDrawable round(int fill, float radius) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(fill);
@@ -128,9 +92,9 @@ public final class Ui {
     private void build() {
         if (activity.getActionBar() != null) activity.getActionBar().hide();
         Window window = activity.getWindow();
-        window.setBackgroundDrawable(new ColorDrawable(surface));
-        window.setStatusBarColor(surface);
-        window.setNavigationBarColor(card);
+        window.setBackgroundDrawable(new ColorDrawable(SURFACE));
+        window.setStatusBarColor(SURFACE);
+        window.setNavigationBarColor(SURFACE);
         window.getDecorView().setSystemUiVisibility(0); // light icons on the dark bars
 
         ViewGroup content = (ViewGroup) activity.findViewById(android.R.id.content);
@@ -140,18 +104,26 @@ public final class Ui {
 
         LinearLayout frame = new LinearLayout(activity);
         frame.setOrientation(LinearLayout.VERTICAL);
-        frame.setBackgroundColor(surface);
+        frame.setBackgroundColor(SURFACE);
         frame.setFitsSystemWindows(true);
 
         TextView title = new TextView(activity);
         title.setText(String.valueOf(activity.getTitle()).replace("Qobuz ", ""));
-        title.setTextColor(primary);
-        title.setTextSize(30);
-        title.setTypeface(heading);
-        title.setPadding(px(20), px(20), px(20), px(4));
+        title.setTextColor(PRIMARY);
+        title.setTextSize(28);
+        title.setTypeface(bold);
+        title.setPadding(px(16), px(20), px(16), px(4));
         styled.put(title, true);
         frame.addView(title);
+        // Line the content up with the title, as Qobuz's screens do.
+        if (screen instanceof ViewGroup && ((ViewGroup) screen).getChildCount() > 0) {
+            ((ViewGroup) screen).getChildAt(0).setPadding(px(16), px(8), px(16), px(24));
+        }
         frame.addView(screen, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
+        View divider = new View(activity);
+        divider.setBackgroundColor(CARD);
+        styled.put(divider, true);
+        frame.addView(divider, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, px(1)));
         frame.addView(navigation());
         content.addView(frame);
 
@@ -174,25 +146,25 @@ public final class Ui {
     private void styleOne(View view) {
         if (view instanceof CompoundButton) { // switches and tick boxes
             CompoundButton box = (CompoundButton) view;
-            box.setTextColor(primary);
+            box.setTextColor(PRIMARY);
             box.setTypeface(regular);
             box.setTextSize(15);
             box.setPadding(box.getPaddingLeft(), px(12), box.getPaddingRight(), px(12));
-            ColorStateList tint = new ColorStateList(
-                    new int[][]{{android.R.attr.state_checked}, {}}, new int[]{accent, secondary});
+            int[][] states = {{android.R.attr.state_checked}, {}};
+            ColorStateList tint = new ColorStateList(states, new int[]{PRIMARY, SECONDARY});
             if (box instanceof Switch) {
                 ((Switch) box).setThumbTintList(tint);
-                ((Switch) box).setTrackTintList(tint);
+                ((Switch) box).setTrackTintList(new ColorStateList(states, new int[]{SECONDARY, TRACK}));
             } else {
                 box.setButtonTintList(tint);
             }
         } else if (view instanceof EditText) {
             EditText field = (EditText) view;
-            field.setTextColor(primary);
-            field.setHintTextColor(secondary);
+            field.setTextColor(PRIMARY);
+            field.setHintTextColor(SECONDARY);
             field.setTypeface(regular);
             field.setTextSize(15);
-            field.setBackground(round(card, 10));
+            field.setBackground(outlined(CARD, 10));
             field.setPadding(px(14), px(13), px(14), px(13));
             margins(field, 6);
         } else if (view instanceof Button) {
@@ -201,21 +173,21 @@ public final class Ui {
             TextView text = (TextView) view;
             float sp = text.getTextSize() / activity.getResources().getDisplayMetrics().scaledDensity;
             if (sp >= 30) { // headline figures
-                text.setTypeface(heading);
-                text.setTextColor(primary);
+                text.setTypeface(bold);
+                text.setTextColor(PRIMARY);
             } else if (sp >= 17) { // section headings
-                text.setTypeface(heading);
-                text.setTextColor(primary);
+                text.setTypeface(semi);
+                text.setTextColor(PRIMARY);
                 text.setTextSize(20);
             } else {
                 text.setTypeface(regular);
-                text.setTextColor(sp < 14 ? secondary : primary);
+                text.setTextColor(sp < 14 ? SECONDARY : PRIMARY);
                 text.setLineSpacing(0, 1.15f);
             }
         } else if (view instanceof SeekBar) {
             SeekBar bar = (SeekBar) view;
-            bar.setProgressTintList(ColorStateList.valueOf(accent));
-            bar.setThumbTintList(ColorStateList.valueOf(accent));
+            bar.setProgressTintList(ColorStateList.valueOf(GOLD));
+            bar.setThumbTintList(ColorStateList.valueOf(PRIMARY));
         }
     }
 
@@ -232,20 +204,20 @@ public final class Ui {
         boolean chip = row instanceof View && ((View) row).getParent() instanceof HorizontalScrollView;
         if (chip) {
             StateListDrawable back = new StateListDrawable();
-            back.addState(new int[]{android.R.attr.state_selected}, round(primary, 100));
-            back.addState(new int[]{}, round(card, 100));
+            back.addState(new int[]{android.R.attr.state_selected}, round(PRIMARY, 100));
+            back.addState(new int[]{}, outlined(CARD, 100));
             b.setBackground(back);
             b.setTextColor(new ColorStateList(new int[][]{{android.R.attr.state_selected}, {}},
-                    new int[]{surface, primary}));
+                    new int[]{SURFACE, PRIMARY}));
             margins(b, 4);
         } else if (label.equals("+") || label.equals("-")) {
             b.setBackground(null);
-            b.setTextColor(accent);
+            b.setTextColor(PRIMARY);
             b.setTextSize(22);
         } else {
             boolean main = label.startsWith("1.") || label.startsWith("2.") || label.startsWith("Save");
-            b.setBackground(round(main ? buttonBack : card, 100));
-            b.setTextColor(main ? buttonText : primary);
+            b.setBackground(main ? round(PRIMARY, 100) : outlined(CARD, 100));
+            b.setTextColor(main ? SURFACE : PRIMARY);
             b.setPadding(px(18), px(10), px(18), px(10));
             margins(b, 5);
         }
@@ -264,8 +236,8 @@ public final class Ui {
     private View navigation() {
         LinearLayout bar = new LinearLayout(activity);
         bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setBackgroundColor(card);
-        bar.setPadding(0, px(8), 0, px(8));
+        bar.setBackgroundColor(SURFACE);
+        bar.setPadding(0, px(10), 0, px(8));
         item(bar, "Qobuz", "ic_general_qobuz", null);
         item(bar, "DJ", "ic_device_speaker", PACKAGE + "qobuzdj.DjSettingsActivity");
         item(bar, "Playlists", "ic_library_user_library", PACKAGE + "qobuzplaylists.PlaylistActivity");
@@ -283,7 +255,7 @@ public final class Ui {
             }
         }
         boolean here = activity.getClass().getName().equals(target);
-        int colour = here ? primary : secondary;
+        int colour = here ? PRIMARY : SECONDARY;
         LinearLayout item = new LinearLayout(activity);
         item.setOrientation(LinearLayout.VERTICAL);
         item.setGravity(Gravity.CENTER);
@@ -294,13 +266,18 @@ public final class Ui {
             d.setTint(colour);
             image.setImageDrawable(d);
         }
-        item.addView(image, new LinearLayout.LayoutParams(px(24), px(24)));
+        item.setGravity(Gravity.CENTER_HORIZONTAL);
+        image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        item.addView(image, new LinearLayout.LayoutParams(px(26), px(26)));
         TextView text = new TextView(activity);
         text.setText(label);
         text.setTextColor(colour);
-        text.setTextSize(11);
+        text.setTextSize(12);
         text.setTypeface(here ? semi : regular);
-        item.addView(text);
+        text.setGravity(Gravity.CENTER); // the label spans the column, so centre the words in it
+        text.setPadding(0, px(4), 0, 0);
+        item.addView(text, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         item.setOnClickListener(v -> {
             if (here) return;
             Intent open = target == null
