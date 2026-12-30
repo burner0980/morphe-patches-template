@@ -57,6 +57,7 @@ public final class DjSettingsActivity extends Activity {
         scroll.setFitsSystemWindows(true);
         scroll.addView(list);
         setContentView(scroll);
+        app.morphe.extension.qobuzui.Ui.apply(this);
     }
 
     private void toggle(String key, String title) {

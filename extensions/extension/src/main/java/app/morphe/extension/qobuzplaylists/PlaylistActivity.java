@@ -137,6 +137,7 @@ public final class PlaylistActivity extends Activity {
         scroll.setFitsSystemWindows(true);
         scroll.addView(list);
         setContentView(scroll);
+        app.morphe.extension.qobuzui.Ui.apply(this);
     }
 
     private Button button(LinearLayout list, String text, Runnable action) {

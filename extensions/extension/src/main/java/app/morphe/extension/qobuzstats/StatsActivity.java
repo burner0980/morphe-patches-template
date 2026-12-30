@@ -6,7 +6,6 @@ import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.view.Gravity;
 import android.graphics.Paint;
-import android.graphics.Color;
 import android.graphics.Canvas;
 import android.graphics.Bitmap;
 import android.content.Intent;
@@ -39,6 +38,7 @@ public final class StatsActivity extends Activity {
     private int chosen = 1, page, monthsBack;
     private boolean confirming;
     private Report last;
+    private LinearLayout tabs;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -47,7 +47,7 @@ public final class StatsActivity extends Activity {
         list.setOrientation(LinearLayout.VERTICAL);
         list.setPadding(48, 48, 48, 48);
 
-        LinearLayout tabs = new LinearLayout(this);
+        tabs = new LinearLayout(this);
         tabs.setOrientation(LinearLayout.HORIZONTAL);
         for (int i = 0; i < PAGES.length; i++) {
             final int which = i;
@@ -59,6 +59,7 @@ public final class StatsActivity extends Activity {
         HorizontalScrollView across = new HorizontalScrollView(this);
         across.addView(tabs);
         list.addView(across);
+        tabs.getChildAt(0).setSelected(true);
         period = button(list, PERIODS[chosen], () -> {
             chosen = (chosen + 1) % PERIODS.length;
             period.setText(PERIODS[chosen]);
@@ -84,6 +85,7 @@ public final class StatsActivity extends Activity {
         scroll.setFitsSystemWindows(true);
         scroll.addView(list);
         setContentView(scroll);
+        app.morphe.extension.qobuzui.Ui.apply(this);
     }
 
     private void create(String type, String name, int request) {
@@ -107,6 +109,7 @@ public final class StatsActivity extends Activity {
 
     private void show(Report r) {
         last = r;
+        for (int i = 0; i < tabs.getChildCount(); i++) tabs.getChildAt(i).setSelected(i == page);
         report.removeAllViews();
         if (r.calendar.isEmpty()) {
             text("Nothing recorded yet. Play some music, then come back.", 15);
@@ -219,7 +222,7 @@ public final class StatsActivity extends Activity {
             t.setGravity(Gravity.CENTER);
             t.setPadding(0, 20, 0, 20);
             if (strength != null && strength[i] > 0) {
-                t.setBackgroundColor(Color.argb((int) (255 * strength[i]), 0x3e, 0xa6, 0xff));
+                t.setBackgroundColor(app.morphe.extension.qobuzui.Ui.accent() & 0x00ffffff | (int) (255 * strength[i]) << 24);
             }
             row.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         }
@@ -371,7 +374,7 @@ public final class StatsActivity extends Activity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         float share = most <= 0 ? 0 : (float) (value / most);
         View filled = new View(this);
-        filled.setBackgroundColor(0xff3ea6ff);
+        filled.setBackgroundColor(app.morphe.extension.qobuzui.Ui.accent());
         row.addView(filled, new LinearLayout.LayoutParams(0, 14, share));
         row.addView(new View(this), new LinearLayout.LayoutParams(0, 14, 1 - share));
         report.addView(row);
