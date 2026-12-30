@@ -40,7 +40,7 @@ public final class Art {
     private static File file(Context context, String kind, String name) {
         File folder = new File(context.getFilesDir(), "stats_art");
         folder.mkdirs();
-        return new File(folder, kind + Integer.toHexString(name.hashCode()) + ".jpg");
+        return new File(folder, kind + Integer.toHexString(name.hashCode()) + "_l.jpg");
     }
 
     /** Saves the cover of the song now playing, if it is not there already. */
@@ -80,7 +80,7 @@ public final class Art {
         }
         if (full == null) return;
         try (OutputStream out = new FileOutputStream(target)) {
-            Bitmap.createScaledBitmap(full, 200, 200, true).compress(Bitmap.CompressFormat.JPEG, 85, out);
+            Bitmap.createScaledBitmap(full, 400, 400, true).compress(Bitmap.CompressFormat.JPEG, 85, out);
         }
     }
 
@@ -110,7 +110,7 @@ public final class Art {
             }
             JSONObject image = item.optJSONObject("image");
             if (image == null) continue;
-            for (String size : new String[]{"small", "medium", "large", "thumbnail"}) {
+            for (String size : new String[]{"large", "medium", "small", "thumbnail"}) {
                 String url = image.optString(size);
                 if (url.startsWith("http")) return url;
             }

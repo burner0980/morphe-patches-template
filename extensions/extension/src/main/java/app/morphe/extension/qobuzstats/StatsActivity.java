@@ -5,8 +5,6 @@ import java.util.Calendar;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.view.Gravity;
-import android.graphics.Paint;
-import android.graphics.Canvas;
 import android.graphics.Bitmap;
 import android.content.Intent;
 import android.net.Uri;
@@ -279,7 +277,10 @@ public final class StatsActivity extends Activity {
         button(report, "Share as text", () -> startActivity(Intent.createChooser(
                 new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, summary(last)),
                 "Share statistics")));
-        button(report, "Save share card (image)", () -> create("image/png", "qobuz-stats.png", CARD));
+        LinearLayout holder = new LinearLayout(this);
+        holder.setOrientation(LinearLayout.VERTICAL);
+        button(report, "Create share card", () -> preview(holder));
+        report.addView(holder);
     }
 
     private void listed(String title, List<String> items) {
@@ -296,23 +297,32 @@ public final class StatsActivity extends Activity {
         return s.toString();
     }
 
-    /** A 1080 x 1350 picture of the summary. */
-    private Bitmap card(Report r) {
-        Bitmap bitmap = Bitmap.createBitmap(1080, 1350, Bitmap.Config.ARGB_8888);
-        Canvas canvas = new Canvas(bitmap);
-        canvas.drawColor(0xff000000);
-        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        int y = 130;
-        for (String line : summary(r).split("\n")) {
-            paint.setColor(y == 130 ? 0xff3ea6ff : 0xffffffff);
-            paint.setTextSize(48);
-            // Long names shrink to fit the card.
-            float width = paint.measureText(line);
-            if (width > 920) paint.setTextSize(48 * 920 / width);
-            canvas.drawText(line, 80, y, paint);
-            y += 92;
-        }
-        return bitmap;
+    private Bitmap card; // the one on screen, ready to save
+
+    /** Builds the picture off the main thread, since photos may need fetching. */
+    private void preview(LinearLayout holder) {
+        Report report = last;
+        String name = PERIODS[chosen];
+        holder.removeAllViews();
+        TextView wait = new TextView(this);
+        wait.setText("Drawing your card...");
+        holder.addView(wait);
+        new Thread(() -> {
+            try {
+                Bitmap drawn = Card.draw(this, report, name);
+                runOnUiThread(() -> {
+                    card = drawn;
+                    holder.removeAllViews();
+                    ImageView image = new ImageView(this);
+                    image.setImageBitmap(drawn);
+                    image.setAdjustViewBounds(true);
+                    holder.addView(image);
+                    button(holder, "Save and share image", () -> create("image/png", "qobuz-stats.png", CARD));
+                });
+            } catch (Throwable e) {
+                runOnUiThread(() -> wait.setText("Could not draw the card: " + e.getMessage()));
+            }
+        }).start();
     }
 
     private void ranking(String title, Map<String, Double> map) {
@@ -401,12 +411,17 @@ public final class StatsActivity extends Activity {
         super.onActivityResult(request, result, data);
         if (result != RESULT_OK || data == null) return;
         Uri target = data.getData();
-        if (request == CARD && last != null) {
+        if (request == CARD && card != null) {
             try (OutputStream out = getContentResolver().openOutputStream(target)) {
-                card(last).compress(Bitmap.CompressFormat.PNG, 100, out);
+                card.compress(Bitmap.CompressFormat.PNG, 100, out);
             } catch (IOException e) {
                 text("Could not save the card: " + e.getMessage(), 14);
+                return;
             }
+            // The saved file can be handed to another app with read access to just that file.
+            startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("image/png")
+                    .putExtra(Intent.EXTRA_STREAM, target)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Share your card"));
             return;
         }
         if (request != EXPORT) return;
