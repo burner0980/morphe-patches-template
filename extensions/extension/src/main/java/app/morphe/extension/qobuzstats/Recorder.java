@@ -31,6 +31,13 @@ public final class Recorder {
     private static String mediaId;
     private static String[] song; // track, title, artist, album, genre
     private static boolean counted;
+    private static volatile boolean playingNow;
+
+    /** {title, artist, album, track id} of the song playing right now, or null. */
+    static String[] nowPlaying() {
+        String[] s = song;
+        return playingNow && s != null ? new String[]{s[1], s[2], s[3], s[0]} : null;
+    }
     private static volatile String quality = "0|0|Unknown"; // rate|bits|output
     private static volatile long qualityAt;
 
@@ -127,6 +134,7 @@ public final class Recorder {
         long position = (Long) call(player, "getCurrentPosition");
         long duration = (Long) call(player, "getDuration");
         boolean playing = (Integer) call(player, "a") == 3 && (Boolean) call(player, "s");
+        playingNow = playing;
         boolean again = counted && position < 5_000 && lastPosition > 30_000; // repeat
         lastPosition = position;
         if (!id.equals(mediaId) || again) {
@@ -147,7 +155,10 @@ public final class Recorder {
             listened = 0;
             counted = false;
             if (!song[3].isEmpty()) { // album: keep its cover for the stats page
-                Art.keep(app, song[3] + " / " + song[2], (android.net.Uri) field(metadata, "n"));
+                android.net.Uri cover = (android.net.Uri) field(metadata, "n");
+                String listed = text(extras, "android.media.metadata.ALBUM_ART_URI", "");
+                if (cover == null && !listed.isEmpty()) cover = android.net.Uri.parse(listed);
+                Art.keep(app, song[3] + " / " + song[2], cover);
             }
             return;
         }

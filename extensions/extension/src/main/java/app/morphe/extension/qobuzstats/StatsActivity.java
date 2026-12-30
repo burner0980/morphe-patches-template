@@ -50,9 +50,79 @@ public final class StatsActivity extends Activity {
         }
     };
 
+    private LinearLayout nowCard;
+    private String cardShows; // what the card holds, so it is only rebuilt on a change
+
+    private final Runnable watch = new Runnable() {
+        @Override public void run() {
+            updateNow();
+            ticker.postDelayed(this, 3_000);
+        }
+    };
+
+    /** The song playing, or else the last one heard. */
+    private void updateNow() {
+        if (page != 0 || nowCard == null || last == null) return;
+        String[] now = Recorder.nowPlaying();
+        String heading, title, artist, album, id;
+        if (now != null) {
+            heading = "Now playing";
+            title = now[0];
+            artist = now[1];
+            album = now[2].isEmpty() ? "" : now[2] + " / " + now[1];
+            id = now[3];
+        } else {
+            int split = last.lastSong.lastIndexOf(" / ");
+            if (split < 0) return; // nothing has ever been played
+            heading = "Recently played";
+            title = last.lastSong.substring(0, split);
+            artist = last.lastSong.substring(split + 3);
+            album = last.lastAlbumName;
+            id = last.lastId;
+        }
+        String key = heading + title + artist;
+        if (key.equals(cardShows)) return;
+        cardShows = key;
+
+        float dp = getResources().getDisplayMetrics().density;
+        nowCard.removeAllViews();
+        nowCard.setOrientation(LinearLayout.HORIZONTAL);
+        nowCard.setPadding((int) (12 * dp), (int) (12 * dp), (int) (12 * dp), (int) (12 * dp));
+        android.graphics.drawable.GradientDrawable back = new android.graphics.drawable.GradientDrawable();
+        back.setColor(0xff242424);
+        back.setStroke((int) dp, 0xff323232);
+        back.setCornerRadius(12 * dp);
+        nowCard.setBackground(back);
+        ImageView cover = new ImageView(this);
+        cover.setBackgroundColor(0xff323232);
+        cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        nowCard.addView(cover, new LinearLayout.LayoutParams((int) (72 * dp), (int) (72 * dp), 0));
+        LinearLayout words = new LinearLayout(this);
+        words.setOrientation(LinearLayout.VERTICAL);
+        words.setPadding((int) (14 * dp), 0, 0, 0);
+        String[] lines = {heading, title, artist};
+        int[] sizes = {12, 16, 14};
+        for (int i = 0; i < lines.length; i++) {
+            TextView t = new TextView(this);
+            t.setText(lines[i]);
+            t.setTextSize(sizes[i]);
+            t.setMaxLines(1);
+            t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            words.addView(t);
+        }
+        nowCard.addView(words, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        if (!album.isEmpty()) {
+            Art.worker.execute(() -> {
+                Bitmap found = Art.load(this, "album", album, id);
+                if (found != null) runOnUiThread(() -> cover.setImageBitmap(found));
+            });
+        }
+    }
+
     @Override protected void onPause() {
         super.onPause();
         ticker.removeCallbacks(tick);
+        ticker.removeCallbacks(watch);
     }
     private LinearLayout tabs;
 
@@ -122,6 +192,8 @@ public final class StatsActivity extends Activity {
         refresh();
         ticker.removeCallbacks(tick);
         ticker.postDelayed(tick, 15_000);
+        ticker.removeCallbacks(watch);
+        ticker.postDelayed(watch, 1_000);
     }
 
     private void refresh() {
@@ -145,6 +217,12 @@ public final class StatsActivity extends Activity {
         last = r;
         for (int i = 0; i < tabs.getChildCount(); i++) tabs.getChildAt(i).setSelected(i == page);
         report.removeAllViews();
+        if (page == 0) {
+            nowCard = new LinearLayout(this);
+            cardShows = null;
+            report.addView(nowCard);
+            updateNow();
+        }
         if (r.calendar.isEmpty()) {
             text("Nothing recorded yet. Play some music, then come back.", 15);
             return;
@@ -176,6 +254,7 @@ public final class StatsActivity extends Activity {
         ranking("Top songs", r.byTrack);
         ranking("Top albums", r.byAlbum);
         ranking("Top genres", r.byGenre);
+        if (!Art.problem.isEmpty()) text("Some pictures are missing: " + Art.problem, 13);
     }
 
     /** Both figures side by side, or why there is nothing to set them against. */
@@ -417,9 +496,12 @@ public final class StatsActivity extends Activity {
         report = beside; // draw the label and bar next to the picture
         bar(label, value, most);
         report = outer;
+        Report report0 = last;
         Art.worker.execute(() -> {
-            Bitmap found = Art.load(this, kind, name);
-            if (found == null && fallback != null) found = Art.load(this, "album", fallback);
+            Bitmap found = Art.load(this, kind, name, report0.idOf.get(kind + ":" + name));
+            if (found == null && fallback != null) {
+                found = Art.load(this, "album", fallback, report0.idOf.get("album:" + fallback));
+            }
             Bitmap result = found;
             if (result != null) runOnUiThread(() -> picture.setImageBitmap(result));
         });

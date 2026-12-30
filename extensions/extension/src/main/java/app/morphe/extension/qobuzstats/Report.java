@@ -20,6 +20,10 @@ final class Report {
     double longestSession, biggestDaySeconds;
     int biggestDay; // yyyymmdd
     long first;     // when recording began
+    String lastSong = "", lastAlbumName = ""; // the newest play, whatever the period
+    String lastId = "";
+    /** A Qobuz track id for "song:…", "album:…" and "artist:…", to fetch pictures exactly. */
+    final Map<String, String> idOf = new HashMap<>();
     String repeated = "";
     final Set<String> tracks = new HashSet<>(), artists = new HashSet<>(), previousArtists = new HashSet<>();
     final Map<String, Double> byArtist = new HashMap<>(), byAlbum = new HashMap<>(), byGenre = new HashMap<>(),
@@ -62,6 +66,14 @@ final class Report {
             if (r.first == 0 || time < r.first) r.first = time;
             c.setTimeInMillis(time);
             String kind = f[0], song = f[3] + " / " + f[4], artist = f[4];
+            r.idOf.put("song:" + song, f[2]);
+            r.idOf.put("artist:" + artist, f[2]);
+            if (!f[5].isEmpty()) r.idOf.put("album:" + f[5] + " / " + artist, f[2]);
+            if (kind.equals("L") || kind.equals("P")) {
+                r.lastSong = song;
+                r.lastAlbumName = f[5].isEmpty() ? "" : f[5] + " / " + artist;
+                r.lastId = f[2];
+            }
             boolean in = time >= since, earlier = since != 0 && time >= before && time < since;
             if (kind.equals("L")) {
                 r.calendar.merge(day(c), value, Double::sum);

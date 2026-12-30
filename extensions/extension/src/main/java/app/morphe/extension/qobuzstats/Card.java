@@ -65,9 +65,10 @@ final class Card {
         for (int i = 0; i < artists.size(); i++) {
             String name = artists.get(i).getKey();
             float centre = 212 + i * 328;
-            Bitmap photo = Art.load(context, "artist", name);
+            Bitmap photo = Art.load(context, "artist", name, r.idOf.get("artist:" + name));
             if (photo == null && r.albumOf.containsKey("artist:" + name)) {
-                photo = Art.load(context, "album", r.albumOf.get("artist:" + name));
+                String theirs = r.albumOf.get("artist:" + name);
+                photo = Art.load(context, "album", theirs, r.idOf.get("album:" + theirs));
             }
             picture(photo, name, new RectF(centre - 140, 705, centre + 140, 985), 140);
             text(name, centre, 1045, 36, semi, WHITE, 300, true);
@@ -82,7 +83,8 @@ final class Card {
             String title = split < 0 ? key : key.substring(0, split);
             String artist = split < 0 ? "" : key.substring(split + 3);
             float top = 1225 + i * 122;
-            Bitmap cover = r.albumOf.containsKey(key) ? Art.load(context, "album", r.albumOf.get(key)) : null;
+            String from = r.albumOf.get(key);
+            Bitmap cover = from == null ? null : Art.load(context, "album", from, r.idOf.get("song:" + key));
             picture(cover, title, new RectF(72, top, 172, top + 100), 12);
             text(title, 204, top + 45, 36, semi, WHITE, 804, false);
             text(artist, 204, top + 88, 30, regular, GREY, 804, false);
