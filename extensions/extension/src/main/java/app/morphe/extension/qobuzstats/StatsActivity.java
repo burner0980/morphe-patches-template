@@ -283,25 +283,34 @@ public final class StatsActivity extends Activity {
     }
 
     private void charts(Report r) {
-        series("By day of the week", WEEK, r.byDay);
-        String[] hours = new String[24];
-        for (int i = 0; i < 24; i++) hours[i] = String.format(Locale.ROOT, "%02d:00", i);
-        series("By hour", hours, r.byHour);
-        text("By month", 19);
-        double most = 0;
-        for (double v : r.months.values()) most = Math.max(most, v);
-        int shown = 0;
-        for (Map.Entry<Integer, Double> m : r.months.descendingMap().entrySet()) {
-            if (++shown > 12) break;
-            bar(String.format(Locale.ROOT, "%d-%02d", m.getKey() / 100, m.getKey() % 100), m.getValue(), most);
-        }
-    }
+        text("By day of the week", 19);
+        report.addView(new Chart(this, WEEK, r.byDay, true));
 
-    private void series(String title, String[] labels, double[] values) {
-        text(title, 19);
-        double most = 0;
-        for (double v : values) most = Math.max(most, v);
-        for (int i = 0; i < values.length; i++) if (values[i] > 0) bar(labels[i], values[i], most);
+        text("By hour", 19);
+        String[] hours = new String[24];
+        for (int i = 0; i < 24; i++) hours[i] = i % 4 == 0 ? String.format(Locale.ROOT, "%02d", i) : "";
+        report.addView(new Chart(this, hours, r.byHour, false));
+        int peak = 0;
+        for (int i = 1; i < 24; i++) if (r.byHour[i] > r.byHour[peak]) peak = i;
+        if (r.byHour[peak] > 0) {
+            text(String.format(Locale.ROOT, "Busiest at %02d:00, %s", peak, Report.time(r.byHour[peak])), 13);
+        }
+
+        text("By month", 19);
+        // The last twelve months, oldest on the left, with empty ones kept in place.
+        String[] names = new String[12];
+        double[] totals = new double[12];
+        Calendar c = Calendar.getInstance();
+        c.set(Calendar.DAY_OF_MONTH, 1);
+        c.add(Calendar.MONTH, -11);
+        SimpleDateFormat month = new SimpleDateFormat("MMM", Locale.getDefault());
+        for (int i = 0; i < 12; i++) {
+            names[i] = month.format(c.getTime());
+            Double total = r.months.get(Report.day(c) / 100);
+            totals[i] = total == null ? 0 : total;
+            c.add(Calendar.MONTH, 1);
+        }
+        report.addView(new Chart(this, names, totals, true));
     }
 
     /** A month grid; the brighter the square, the longer that day's listening. */
