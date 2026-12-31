@@ -15,6 +15,7 @@ final class Work {
     static volatile boolean running;
     static volatile String message = "";
     static volatile String notFound = "";
+    static volatile boolean importing; // the current job came from a file
     static volatile PlaylistMaker maker;
     static volatile List<PlaylistMaker.Track> tracks; // found, not yet saved
 

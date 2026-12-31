@@ -23,6 +23,7 @@ public final class PlaylistActivity extends Activity {
     private static final String[] SPLITS = {"One playlist", "Split by decade", "Split by genre", "Split by both"};
     private EditText prompt;
     private TextView status;
+    private LinearLayout importSlot, buildSlot;
     private String title;
     private int split;
     private boolean genresLoaded, genresLoading;
@@ -46,6 +47,19 @@ public final class PlaylistActivity extends Activity {
         list.setOrientation(LinearLayout.VERTICAL);
         list.setPadding(48, 48, 48, 48);
 
+        heading(list, "Import a playlist file (CSV)");
+        button(list, "Choose CSV file", this::chooseCsv);
+        button(list, "Save imported playlist", this::save);
+        button(list, "Copy not-found list", () -> {
+            android.content.ClipboardManager clipboard =
+                    (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Not found", Work.notFound));
+        });
+        importSlot = new LinearLayout(this);
+        importSlot.setOrientation(LinearLayout.VERTICAL);
+        list.addView(importSlot);
+
+        heading(list, "Build from genres and decades");
         heading(list, "Decades (none ticked means any)");
         for (int decade = 2020; decade >= 1920; decade -= 10) {
             final int value = decade;
@@ -111,25 +125,23 @@ public final class PlaylistActivity extends Activity {
         overApps = button(list, "Show progress over other apps", () -> startActivity(new android.content.Intent(
                 android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                 android.net.Uri.parse("package:" + getPackageName()))));
-        heading(list, "Import a playlist file (CSV)");
-        button(list, "Choose CSV file", this::chooseCsv);
-        button(list, "Copy not-found list", () -> {
-            android.content.ClipboardManager clipboard =
-                    (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Not found", Work.notFound));
-        });
         button(list, "Resume last search", this::resume);
         button(list, "Discard saved progress", () -> {
             if (Work.running) return;
             new Cache(getFilesDir()).clear();
             Work.tracks = null;
             Work.say("");
+            Work.importing = false;
+            placeStatus();
             status.setText("Saved progress removed.");
         });
         status = new TextView(this);
         status.setTextSize(15);
         status.setText(Api.ready() ? "Ready" : "Open Qobuz first, then come back here.");
-        list.addView(status);
+        buildSlot = new LinearLayout(this);
+        buildSlot.setOrientation(LinearLayout.VERTICAL);
+        list.addView(buildSlot);
+        placeStatus();
         int kept = new Cache(getFilesDir()).songCount();
         if (kept > 0) status.setText(kept + " songs kept from an unfinished job. Resume, save or discard.");
 
@@ -418,6 +430,7 @@ public final class PlaylistActivity extends Activity {
 
     /** Runs the search described in the cache, adding to any songs already there. */
     private void start(Cache cache) {
+        Work.importing = false;
         Prompt parsed = Prompt.parse("");
         Map<String, String> ids = new LinkedHashMap<>();
         java.util.Set<String> lookUp = new java.util.HashSet<>();
@@ -513,6 +526,7 @@ public final class PlaylistActivity extends Activity {
         split = 0; // an imported playlist stays as one, in its own order
         Work.tracks = null;
         Work.notFound = "";
+        Work.importing = true;
         android.content.ContentResolver resolver = getContentResolver();
         run(m, () -> {
             java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
@@ -588,7 +602,18 @@ public final class PlaylistActivity extends Activity {
         }
     };
 
+    /** Messages sit under whichever section the current job belongs to. */
+    private void placeStatus() {
+        LinearLayout target = Work.importing ? importSlot : buildSlot;
+        if (target == null || status.getParent() == target) return;
+        if (status.getParent() instanceof android.view.ViewGroup) {
+            ((android.view.ViewGroup) status.getParent()).removeView(status);
+        }
+        target.addView(status);
+    }
+
     private void follow() {
+        placeStatus();
         if (!following) {
             following = true;
             keepAwake(true);

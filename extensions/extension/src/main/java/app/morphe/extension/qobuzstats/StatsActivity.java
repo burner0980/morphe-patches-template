@@ -296,8 +296,13 @@ public final class StatsActivity extends Activity {
 
         text("By hour", 19);
         String[] hours = new String[24];
-        for (int i = 0; i < 24; i++) hours[i] = i % 4 == 0 ? String.format(Locale.ROOT, "%02d", i) : "";
-        report.addView(new Chart(this, hours, r.byHour, false));
+        for (int i = 0; i < 24; i++) hours[i] = String.format(Locale.ROOT, "%02d", i);
+        // Wider columns than the screen holds, so every hour has room for its time: swipe across.
+        Chart byHour = new Chart(this, hours, r.byHour, true);
+        byHour.slotDp = 36;
+        HorizontalScrollView swipe = new HorizontalScrollView(this);
+        swipe.addView(byHour);
+        report.addView(swipe);
         int peak = 0;
         for (int i = 1; i < 24; i++) if (r.byHour[i] > r.byHour[peak]) peak = i;
         if (r.byHour[peak] > 0) {
