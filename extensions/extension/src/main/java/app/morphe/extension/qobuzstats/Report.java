@@ -33,6 +33,7 @@ final class Report {
     final List<String> newArtists = new ArrayList<>(), newSongs = new ArrayList<>(), rediscover = new ArrayList<>(),
             recent = new ArrayList<>();
     final TreeMap<Integer, Double> calendar = new TreeMap<>(), months = new TreeMap<>(); // all history
+    final Map<Integer, Double> periodMonths = new HashMap<>(); // the chosen period only
     final double[] byHour = new double[24], byDay = new double[7]; // Monday first
 
     static int day(Calendar c) {
@@ -81,6 +82,7 @@ final class Report {
                 if (earlier) r.previousSeconds += value;
                 if (!in) continue;
                 r.seconds += value;
+                r.periodMonths.merge(day(c) / 100, value, Double::sum);
                 add(r.byArtist, artist, value);
                 add(r.byAlbum, f[5].isEmpty() ? "" : f[5] + " / " + artist, value);
                 add(r.byGenre, f[6], value);

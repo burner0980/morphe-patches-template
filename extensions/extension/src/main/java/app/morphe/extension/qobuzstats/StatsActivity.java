@@ -217,6 +217,8 @@ public final class StatsActivity extends Activity {
         last = r;
         for (int i = 0; i < tabs.getChildCount(); i++) tabs.getChildAt(i).setSelected(i == page);
         report.removeAllViews();
+        // The calendar always shows whole months, so a period means nothing there.
+        period.setVisibility(page == 2 ? View.GONE : View.VISIBLE);
         if (page == 0) {
             nowCard = new LinearLayout(this);
             cardShows = null;
@@ -226,6 +228,12 @@ public final class StatsActivity extends Activity {
         if (r.calendar.isEmpty()) {
             text("Nothing recorded yet. Play some music, then come back.", 15);
             return;
+        }
+        long days = DAYS[chosen];
+        if (page != 2 && days > 7 && r.first > System.currentTimeMillis() - days * 86_400_000L) {
+            // Otherwise the longer periods look stuck: they all hold the same listening.
+            text("Recording began " + new SimpleDateFormat("d MMM yyyy", Locale.getDefault())
+                    .format(new Date(r.first)) + ", so this is everything so far.", 13);
         }
         switch (page) {
             case 0: overview(r); break;
@@ -306,7 +314,7 @@ public final class StatsActivity extends Activity {
         SimpleDateFormat month = new SimpleDateFormat("MMM", Locale.getDefault());
         for (int i = 0; i < 12; i++) {
             names[i] = month.format(c.getTime());
-            Double total = r.months.get(Report.day(c) / 100);
+            Double total = r.periodMonths.get(Report.day(c) / 100);
             totals[i] = total == null ? 0 : total;
             c.add(Calendar.MONTH, 1);
         }
