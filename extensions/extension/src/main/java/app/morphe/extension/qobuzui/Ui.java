@@ -23,6 +23,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.CompoundButton;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
@@ -175,7 +176,9 @@ public final class Ui {
             view.setHorizontalScrollBarEnabled(false);
         } else if (view instanceof CompoundButton && !(view instanceof Switch) && inRow(view)) {
             chip((CompoundButton) view);
-        } else if (view instanceof CompoundButton) { // switches and tick boxes
+        } else if (view instanceof CheckBox) {
+            tickRow((CheckBox) view);
+        } else if (view instanceof CompoundButton) { // switches
             CompoundButton box = (CompoundButton) view;
             box.setTextColor(PRIMARY);
             box.setTypeface(regular);
@@ -711,6 +714,81 @@ public final class Ui {
                 }
             }).start();
         }
+    }
+
+    /** The round mark at the end of a row: an empty ring, or gold with a tick. */
+    private final class Tick extends Drawable {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private boolean on;
+
+        @Override public void draw(Canvas canvas) {
+            Rect b = getBounds();
+            float x = b.exactCenterX(), y = b.exactCenterY();
+            if (on) {
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(GOLD);
+                canvas.drawCircle(x, y, 11 * dp, paint);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(2 * dp);
+                paint.setColor(SURFACE);
+                canvas.drawLine(x - 5 * dp, y, x - 1.5f * dp, y + 3.5f * dp, paint);
+                canvas.drawLine(x - 1.5f * dp, y + 3.5f * dp, x + 5 * dp, y - 3.5f * dp, paint);
+            } else {
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(1.5f * dp);
+                paint.setColor(0xff6e6e6e);
+                canvas.drawCircle(x, y, 10 * dp, paint);
+            }
+        }
+
+        @Override public boolean isStateful() { return true; }
+
+        @Override protected boolean onStateChange(int[] state) {
+            boolean checked = false;
+            for (int s : state) checked |= s == android.R.attr.state_checked;
+            if (checked == on) return false;
+            on = checked;
+            invalidateSelf();
+            return true;
+        }
+
+        @Override public int getIntrinsicWidth() { return px(24); }
+        @Override public int getIntrinsicHeight() { return px(24); }
+        @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); }
+        @Override public void setColorFilter(ColorFilter filter) { paint.setColorFilter(filter); }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    }
+
+    /** A choice in a list: the name on the left, the mark on the right. */
+    private void tickRow(CheckBox box) {
+        box.setButtonDrawable((Drawable) null);
+        box.setCompoundDrawablesWithIntrinsicBounds(null, null, new Tick(), null);
+        box.setTextColor(PRIMARY);
+        box.setTypeface(semi);
+        box.setTextSize(15);
+        box.setBackground(null);
+        box.setGravity(Gravity.CENTER_VERTICAL);
+        box.setPadding(0, px(6), 0, px(6));
+        box.setMinHeight(px(48));
+        box.setMinimumHeight(px(48));
+    }
+
+    /** A Settings line with a switch at its end. */
+    public static View toggleItem(Activity activity, String iconName, String label, Switch toggle) {
+        Ui ui = new Ui(activity);
+        LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(ui.px(52));
+        row.addView(ui.icon(iconName, PRIMARY), new LinearLayout.LayoutParams(ui.px(22), ui.px(22)));
+        TextView t = ui.words(label, 15, PRIMARY, ui.semi);
+        t.setPadding(ui.px(16), 0, ui.px(8), 0);
+        row.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        ui.styled.put(toggle, true);
+        ui.qobuzSwitch(toggle);
+        row.addView(toggle);
+        row.setOnClickListener(v -> toggle.toggle());
+        return row;
     }
 
     /** Chips in a sideways row, white pill for the main action, grey pills for the rest. */

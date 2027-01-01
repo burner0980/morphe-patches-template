@@ -11,7 +11,10 @@ import android.widget.EditText;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
+
+import app.morphe.extension.qobuzui.Ui;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -21,7 +24,7 @@ import java.util.TreeSet;
 
 /** The "Qobuz Playlists" screen: describe, build, check the counts, then save. */
 public final class PlaylistActivity extends Activity {
-    private static final String[] SPLITS = {"One playlist", "Split by decade", "Split by genre", "Split by both"};
+    private static final String[] SPLITS = {"One playlist", "By decade", "By genre", "By both"};
     private EditText prompt;
     private TextView status;
     private LinearLayout importSlot, buildSlot;
@@ -29,8 +32,9 @@ public final class PlaylistActivity extends Activity {
     private int split;
     private boolean genresLoaded, genresLoading;
     private int awake; // actions that need the screen on
-    private CheckBox english;
-    private Button overApps;
+    private Switch english;
+    private LinearLayout splits;
+    private View overApps;
     private EditText discogsToken;
     private final java.util.LinkedHashSet<String> brainz = new java.util.LinkedHashSet<>();
     private List<String> brainzGenres;
@@ -39,19 +43,19 @@ public final class PlaylistActivity extends Activity {
     private final TreeSet<Integer> decades = new TreeSet<>();
     private final Map<String, String> ticked = new LinkedHashMap<>(); // genre name to Qobuz id
     private LinearLayout genreList;
-    private Button retry;
+    private View retry;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         setTitle("Qobuz Playlists");
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
-        list.setPadding(48, 48, 48, 48);
+        list.addView(Ui.subtitle(this, "Import a playlist, or build one by genre and decade."));
 
-        heading(list, "Import a playlist file (CSV)");
-        button(list, "Choose CSV file", this::chooseCsv);
-        button(list, "Save imported playlist", this::save);
-        button(list, "Copy not-found list", () -> {
+        heading(list, "Import from a file");
+        item(list, "ic_file_legal_document", "Choose CSV file", this::chooseCsv);
+        item(list, "ic_library_playlist", "Save imported playlist", this::save);
+        item(list, "ic_action_share", "Copy not-found list", () -> {
             android.content.ClipboardManager clipboard =
                     (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
             clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Not found", Work.notFound));
@@ -60,13 +64,8 @@ public final class PlaylistActivity extends Activity {
         importSlot.setOrientation(LinearLayout.VERTICAL);
         list.addView(importSlot);
 
-        heading(list, "Build from genres and decades");
-        heading(list, "Decades (none means any)");
-        LinearLayout decadeRow = new LinearLayout(this);
-        decadeRow.setOrientation(LinearLayout.HORIZONTAL);
-        HorizontalScrollView decadeScroll = new HorizontalScrollView(this);
-        decadeScroll.addView(decadeRow);
-        list.addView(decadeScroll);
+        heading(list, "Decades");
+        LinearLayout decadeRow = row(list);
         for (int decade = 2020; decade >= 1920; decade -= 10) {
             final int value = decade;
             CheckBox box = new CheckBox(this);
@@ -77,12 +76,12 @@ public final class PlaylistActivity extends Activity {
             });
             decadeRow.addView(box);
         }
+        small(list, "Tick none for any decade.");
 
-        heading(list, "Genres (+ shows sub-genres)");
-        // Messages about genres go here, where they can be seen.
-        retry = button(list, "Load all genres and sub-genres", this::loadGenres);
+        heading(list, "Qobuz genres");
+        retry = item(list, "ic_file_cloud_download", "Load all genres and sub-genres", this::loadGenres);
         genreStatus = new TextView(this);
-        genreStatus.setTextSize(14);
+        genreStatus.setTextSize(13);
         genreStatus.setTextIsSelectable(true);
         list.addView(genreStatus);
         genreList = new LinearLayout(this);
@@ -91,48 +90,53 @@ public final class PlaylistActivity extends Activity {
         showGenres(Genres.basic());
         genreStatus.setText("Basic list shown.");
 
-        heading(list, "MusicBrainz genres (thousands of styles)");
+        heading(list, "MusicBrainz genres");
         EditText filter = new EditText(this);
         filter.setHint("Search, e.g. garage");
+        filter.setSingleLine(true);
         list.addView(filter);
+        item(list, "ic_action_search", "Search thousands of styles",
+                () -> searchBrainz(filter.getText().toString().trim().toLowerCase(java.util.Locale.ROOT)));
         brainzList = new LinearLayout(this);
         brainzList.setOrientation(LinearLayout.VERTICAL);
-        button(list, "Search MusicBrainz genres",
-                () -> searchBrainz(filter.getText().toString().trim().toLowerCase(java.util.Locale.ROOT)));
         list.addView(brainzList);
-
         prompt = new EditText(this);
         prompt.setHint("Extra styles, e.g. uk garage 30%");
         list.addView(prompt);
-        heading(list, "Discogs (optional, for more styles)");
+
+        heading(list, "Discogs");
+        small(list, "Optional. Paste a personal token from discogs.com/settings/developers.");
         discogsToken = new EditText(this);
-        discogsToken.setHint("Personal token from discogs.com/settings/developers");
+        discogsToken.setHint("Personal token");
         discogsToken.setSingleLine(true);
         discogsToken.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         discogsToken.setText(getSharedPreferences("qobuz_playlists", MODE_PRIVATE).getString("discogs", ""));
         list.addView(discogsToken);
 
-        english = new CheckBox(this);
-        english.setText("English only (best guess)");
+        heading(list, "Options");
+        english = new Switch(this);
         english.setChecked(getSharedPreferences("qobuz_playlists", MODE_PRIVATE).getBoolean("english", false));
         english.setOnCheckedChangeListener((view, on) -> getSharedPreferences("qobuz_playlists", MODE_PRIVATE)
                 .edit().putBoolean("english", on).apply());
-        list.addView(english);
-        Button splitButton = button(list, SPLITS[0], null);
-        splitButton.setOnClickListener(v -> {
-            split = (split + 1) % SPLITS.length;
-            splitButton.setText(SPLITS[split]);
-        });
-        button(list, "1. Find 1000 songs", this::find);
-        button(list, "2. Save to my playlists", this::save);
-        button(list, "Cancel", () -> {
-            Work.cancel();
-        });
-        overApps = button(list, "Show progress over other apps", () -> startActivity(new android.content.Intent(
-                android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                android.net.Uri.parse("package:" + getPackageName()))));
-        button(list, "Resume last search", this::resume);
-        button(list, "Discard saved progress", () -> {
+        list.addView(Ui.toggleItem(this, "ic_alert_check", "English only (best guess)", english));
+        splits = row(list);
+        for (int i = 0; i < SPLITS.length; i++) {
+            final int which = i;
+            Button chip = button(splits, SPLITS[i], null);
+            chip.setOnClickListener(v -> selectSplit(which));
+        }
+        selectSplit(split);
+
+        heading(list, "Build");
+        item(list, "ic_player_shuffle", "Find 1000 songs", this::find);
+        item(list, "ic_library_add_to_playlist", "Save to my playlists", this::save);
+        item(list, "ic_action_close", "Cancel", Work::cancel);
+        overApps = item(list, "ic_display_expand", "Show progress over other apps",
+                () -> startActivity(new android.content.Intent(
+                        android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        android.net.Uri.parse("package:" + getPackageName()))));
+        item(list, "ic_general_history", "Resume last search", this::resume);
+        item(list, "ic_action_delete", "Discard saved progress", () -> {
             if (Work.running) return;
             new Cache(getFilesDir()).clear();
             Work.tracks = null;
@@ -142,7 +146,7 @@ public final class PlaylistActivity extends Activity {
             status.setText("Saved progress removed.");
         });
         status = new TextView(this);
-        status.setTextSize(15);
+        status.setTextSize(14);
         status.setText(Api.ready() ? "Ready" : "Open Qobuz first, then come back here.");
         buildSlot = new LinearLayout(this);
         buildSlot.setOrientation(LinearLayout.VERTICAL);
@@ -155,7 +159,35 @@ public final class PlaylistActivity extends Activity {
         scroll.setFitsSystemWindows(true);
         scroll.addView(list);
         setContentView(scroll);
-        app.morphe.extension.qobuzui.Ui.apply(this);
+        Ui.apply(this);
+    }
+
+    private View item(LinearLayout list, String icon, String label, Runnable action) {
+        View row = Ui.item(this, icon, label, action);
+        list.addView(row);
+        return row;
+    }
+
+    /** A sideways row of chips. */
+    private LinearLayout row(LinearLayout list) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.addView(row);
+        list.addView(scroll);
+        return row;
+    }
+
+    private void small(LinearLayout list, String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(13);
+        list.addView(t);
+    }
+
+    private void selectSplit(int which) {
+        split = which;
+        for (int i = 0; i < splits.getChildCount(); i++) splits.getChildAt(i).setSelected(i == which);
     }
 
     private Button button(LinearLayout list, String text, Runnable action) {
@@ -529,7 +561,7 @@ public final class PlaylistActivity extends Activity {
         m.title = name;
         m.englishOnly = englishOnly;
         title = name;
-        split = 0; // an imported playlist stays as one, in its own order
+        selectSplit(0); // an imported playlist stays as one, in its own order
         Work.tracks = null;
         Work.notFound = "";
         Work.importing = true;
