@@ -8,6 +8,7 @@ import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -60,7 +61,12 @@ public final class PlaylistActivity extends Activity {
         list.addView(importSlot);
 
         heading(list, "Build from genres and decades");
-        heading(list, "Decades (none ticked means any)");
+        heading(list, "Decades (none means any)");
+        LinearLayout decadeRow = new LinearLayout(this);
+        decadeRow.setOrientation(LinearLayout.HORIZONTAL);
+        HorizontalScrollView decadeScroll = new HorizontalScrollView(this);
+        decadeScroll.addView(decadeRow);
+        list.addView(decadeScroll);
         for (int decade = 2020; decade >= 1920; decade -= 10) {
             final int value = decade;
             CheckBox box = new CheckBox(this);
@@ -69,7 +75,7 @@ public final class PlaylistActivity extends Activity {
                 if (on) decades.add(value);
                 else decades.remove(value);
             });
-            list.addView(box);
+            decadeRow.addView(box);
         }
 
         heading(list, "Genres (+ shows sub-genres)");

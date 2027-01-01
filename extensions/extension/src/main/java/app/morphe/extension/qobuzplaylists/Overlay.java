@@ -45,8 +45,8 @@ final class Overlay implements View.OnTouchListener {
         pill.setTextSize(13);
         pill.setPadding((int) (16 * dp), (int) (8 * dp), (int) (16 * dp), (int) (8 * dp));
         GradientDrawable shape = new GradientDrawable();
-        shape.setColor(0xee000000);
-        shape.setStroke((int) dp, 0x66ffffff);
+        shape.setColor(0xff242424); // Qobuz's card colour
+        shape.setStroke((int) dp, 0xff323232);
         shape.setCornerRadius(100 * dp);
         pill.setBackground(shape);
         pill.setOnTouchListener(this);

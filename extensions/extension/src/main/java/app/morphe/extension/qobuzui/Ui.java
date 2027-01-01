@@ -148,6 +148,8 @@ public final class Ui {
         if (view instanceof ScrollView || view instanceof HorizontalScrollView) {
             view.setVerticalScrollBarEnabled(false); // Qobuz's screens show none
             view.setHorizontalScrollBarEnabled(false);
+        } else if (view instanceof CompoundButton && !(view instanceof Switch) && inRow(view)) {
+            chip((CompoundButton) view);
         } else if (view instanceof CompoundButton) { // switches and tick boxes
             CompoundButton box = (CompoundButton) view;
             box.setTextColor(PRIMARY);
@@ -195,6 +197,26 @@ public final class Ui {
         }
     }
 
+    private static boolean inRow(View view) {
+        Object row = view.getParent();
+        return row instanceof View && ((View) row).getParent() instanceof HorizontalScrollView;
+    }
+
+    /** White when ticked, dark outlined when not, like the chips on Discover. */
+    private void chip(CompoundButton box) {
+        int[][] states = {{android.R.attr.state_checked}, {}};
+        StateListDrawable back = new StateListDrawable();
+        back.addState(states[0], round(PRIMARY, 100));
+        back.addState(states[1], outlined(CARD, 100));
+        box.setButtonDrawable((Drawable) null);
+        box.setBackground(back);
+        box.setTextColor(new ColorStateList(states, new int[]{SURFACE, PRIMARY}));
+        box.setTypeface(semi);
+        box.setTextSize(14);
+        box.setPadding(px(18), px(11), px(18), px(11));
+        margins(box, 4);
+    }
+
     /** Chips in a sideways row, white pill for the main action, grey pills for the rest. */
     private void button(Button b) {
         String label = String.valueOf(b.getText());
@@ -204,9 +226,7 @@ public final class Ui {
         b.setStateListAnimator(null);
         b.setMinHeight(px(44));
         b.setMinimumHeight(px(44));
-        Object row = b.getParent();
-        boolean chip = row instanceof View && ((View) row).getParent() instanceof HorizontalScrollView;
-        if (chip) {
+        if (inRow(b)) {
             StateListDrawable back = new StateListDrawable();
             back.addState(new int[]{android.R.attr.state_selected}, round(PRIMARY, 100));
             back.addState(new int[]{}, outlined(CARD, 100));
@@ -219,9 +239,8 @@ public final class Ui {
             b.setTextColor(PRIMARY);
             b.setTextSize(22);
         } else {
-            boolean main = label.startsWith("1.") || label.startsWith("2.") || label.startsWith("Save");
-            b.setBackground(main ? round(PRIMARY, 100) : outlined(CARD, 100));
-            b.setTextColor(main ? SURFACE : PRIMARY);
+            b.setBackground(outlined(CARD, 100));
+            b.setTextColor(PRIMARY);
             b.setPadding(px(18), px(10), px(18), px(10));
             margins(b, 5);
         }

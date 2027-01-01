@@ -32,7 +32,8 @@ public final class StatsActivity extends Activity {
     private static final String[] PAGES = {"Overview", "Charts", "Calendar", "History", "Audio", "Discover", "For you"};
     private static final int EXPORT = 51, CARD = 52;
     private LinearLayout report;
-    private Button period, clear;
+    private HorizontalScrollView period;
+    private Button clear;
     private int chosen = 1, page, monthsBack;
     private boolean confirming;
     private Report last;
@@ -94,8 +95,8 @@ public final class StatsActivity extends Activity {
         back.setCornerRadius(12 * dp);
         nowCard.setBackground(back);
         ImageView cover = new ImageView(this);
-        cover.setBackgroundColor(0xff323232);
         cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        clip(cover, false);
         nowCard.addView(cover, new LinearLayout.LayoutParams((int) (72 * dp), (int) (72 * dp), 0));
         LinearLayout words = new LinearLayout(this);
         words.setOrientation(LinearLayout.VERTICAL);
@@ -150,11 +151,23 @@ public final class StatsActivity extends Activity {
         pinned.setPadding((int) (16 * dp), (int) (8 * dp), (int) (16 * dp), (int) (4 * dp));
         pinned.addView(across);
         tabs.getChildAt(0).setSelected(true);
-        period = button(pinned, PERIODS[chosen], () -> {
-            chosen = (chosen + 1) % PERIODS.length;
-            period.setText(PERIODS[chosen]);
-            refresh();
-        });
+        // Periods as a row of chips, the chosen one white.
+        LinearLayout choices = new LinearLayout(this);
+        choices.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < PERIODS.length; i++) {
+            final int which = i;
+            button(choices, PERIODS[i], () -> {
+                chosen = which;
+                for (int j = 0; j < choices.getChildCount(); j++) {
+                    choices.getChildAt(j).setSelected(j == which);
+                }
+                refresh();
+            });
+        }
+        choices.getChildAt(chosen).setSelected(true);
+        period = new HorizontalScrollView(this);
+        period.addView(choices);
+        pinned.addView(period);
         report = new LinearLayout(this);
         report.setOrientation(LinearLayout.VERTICAL);
         list.addView(report);
@@ -498,12 +511,22 @@ public final class StatsActivity extends Activity {
         }
     }
 
+    /** Artists are circles and covers have soft corners, as in Qobuz. */
+    private void clip(ImageView picture, boolean circle) {
+        android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable();
+        shape.setColor(0xff323232);
+        if (circle) shape.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        else shape.setCornerRadius(6 * getResources().getDisplayMetrics().density);
+        picture.setBackground(shape); // also the outline the picture is cut to
+        picture.setClipToOutline(true);
+    }
+
     /** A bar with a picture beside it. fallback is an album to borrow if there is no other. */
     private void pictureBar(String label, double value, double most, String kind, String name,
             String fallback) {
         ImageView picture = new ImageView(this);
-        picture.setBackgroundColor(0x33808080); // shown until, or unless, a picture arrives
         picture.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        clip(picture, kind.equals("artist"));
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setPadding(0, 16, 0, 0);

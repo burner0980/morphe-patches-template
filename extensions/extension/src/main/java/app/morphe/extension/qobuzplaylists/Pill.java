@@ -61,8 +61,8 @@ final class Pill implements Application.ActivityLifecycleCallbacks, Runnable {
         view.setTextSize(13);
         view.setPadding((int) (16 * dp), (int) (8 * dp), (int) (16 * dp), (int) (8 * dp));
         GradientDrawable shape = new GradientDrawable();
-        shape.setColor(0xee000000);
-        shape.setStroke((int) dp, 0x66ffffff);
+        shape.setColor(0xff242424); // Qobuz's card colour
+        shape.setStroke((int) dp, 0xff323232);
         shape.setCornerRadius(100 * dp);
         view.setBackground(shape);
         view.setElevation(12 * dp);
