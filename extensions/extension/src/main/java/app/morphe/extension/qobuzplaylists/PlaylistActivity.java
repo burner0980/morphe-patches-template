@@ -9,6 +9,7 @@ import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
@@ -344,6 +345,7 @@ public final class PlaylistActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setPadding(depth * 48, 0, 0, 0);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
         CheckBox box = new CheckBox(this);
         box.setText(genre.name);
         box.setChecked(ticked.containsKey(genre.name));
@@ -353,24 +355,28 @@ public final class PlaylistActivity extends Activity {
         });
         row.addView(box, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         into.addView(row);
-        if (genre.id == null) return; // the basic list has nothing to open
+        ImageView more = Ui.chevron(this); // at the far edge, so the marks stay in one column
+        int size = Math.round(40 * getResources().getDisplayMetrics().density);
+        row.addView(more, new LinearLayout.LayoutParams(size, size));
+        if (genre.id == null) { // the basic list has nothing to open
+            more.setVisibility(View.INVISIBLE);
+            return;
+        }
 
         LinearLayout children = new LinearLayout(this);
         children.setOrientation(LinearLayout.VERTICAL);
         children.setVisibility(View.GONE);
         for (Genres.Node child : genre.children) genreRow(children, child, depth + 1);
-        Button more = new Button(this);
-        more.setText("+");
+        more.setContentDescription("Show sub-genres of " + genre.name);
         more.setOnClickListener(v -> {
             boolean show = children.getVisibility() != View.VISIBLE;
             children.setVisibility(show ? View.VISIBLE : View.GONE);
-            more.setText(show ? "-" : "+");
+            Ui.setChevron(more, show);
             if (show && children.getChildCount() == 1 && "failed".equals(children.getChildAt(0).getTag())) {
                 children.removeAllViews();
             }
             if (show && children.getChildCount() == 0) openEmpty(genre, children, depth + 1);
         });
-        row.addView(more);
         into.addView(children);
     }
 
@@ -400,7 +406,7 @@ public final class PlaylistActivity extends Activity {
             } catch (Throwable e) {
                 runOnUiThread(() -> {
                     note.setText("Could not check: " + e.getMessage()
-                            + "\nTap - then + to try again.");
+                            + "\nClose and open it to try again.");
                     note.setTag("failed");
                 });
             }

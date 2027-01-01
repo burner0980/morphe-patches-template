@@ -773,6 +773,20 @@ public final class Ui {
         box.setMinimumHeight(px(48));
     }
 
+    /** A small grey arrow for opening a list, pointing down until opened. */
+    public static ImageView chevron(Activity activity) {
+        Ui ui = new Ui(activity);
+        ImageView arrow = ui.icon("ic_arrow_small_down", SECONDARY);
+        int pad = ui.px(10);
+        arrow.setPadding(pad, pad, pad, pad);
+        ui.styled.put(arrow, true);
+        return arrow;
+    }
+
+    public static void setChevron(ImageView arrow, boolean open) {
+        arrow.setRotation(open ? 180 : 0);
+    }
+
     /** A Settings line with a switch at its end. */
     public static View toggleItem(Activity activity, String iconName, String label, Switch toggle) {
         Ui ui = new Ui(activity);
