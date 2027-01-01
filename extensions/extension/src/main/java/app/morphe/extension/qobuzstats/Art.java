@@ -159,6 +159,32 @@ public final class Art {
         return f.get(target);
     }
 
+    /** Whether a track is among the account's favourites. Not for the main thread. */
+    public static Boolean isFavourite(String trackId) {
+        try {
+            JSONObject reply = ask("favorite/getUserFavoriteIds", "limit", "5000");
+            if (reply == null) return null;
+            JSONArray ids = reply.optJSONArray("tracks");
+            for (int i = 0; ids != null && i < ids.length(); i++) {
+                if (trackId.equals(ids.optString(i))) return true;
+            }
+            return false;
+        } catch (Exception e) {
+            Log.w("QobuzStats", "favourites not read", e);
+            return null;
+        }
+    }
+
+    /** Adds or removes a favourite on the account. True if Qobuz accepted it. */
+    public static Boolean setFavourite(String trackId, boolean liked) {
+        try {
+            return ask(liked ? "favorite/create" : "favorite/delete", "track_ids", trackId) != null;
+        } catch (Exception e) {
+            Log.w("QobuzStats", "favourite not changed", e);
+            return false;
+        }
+    }
+
     /** A call with the app's own sign-in; the token is never stored. pairs: name, value. */
     private static JSONObject ask(String endpoint, String... pairs) throws Exception {
         Object s = signer;

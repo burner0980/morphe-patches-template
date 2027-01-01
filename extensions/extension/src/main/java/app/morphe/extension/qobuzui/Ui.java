@@ -12,6 +12,9 @@ import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
+import android.widget.Toast;
+import android.graphics.drawable.LayerDrawable;
+import android.graphics.drawable.ClipDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.util.Log;
@@ -212,11 +215,40 @@ public final class Ui {
                 text.setLineSpacing(0, 1.15f);
             }
         } else if (view instanceof SeekBar) {
-            SeekBar bar = (SeekBar) view;
-            bar.setProgressTintList(ColorStateList.valueOf(GOLD));
-            bar.setThumbTintList(ColorStateList.valueOf(PRIMARY));
+            qobuzSlider((SeekBar) view);
         }
     }
+
+    /** A thick rounded bar filled to its level, over a grey one. */
+    private Drawable levelBar(int height, int backColour, int fillColour) {
+        GradientDrawable back = round(backColour, height / 2f);
+        ClipDrawable fill = new ClipDrawable(round(fillColour, height / 2f), Gravity.LEFT, ClipDrawable.HORIZONTAL);
+        LayerDrawable bar = new LayerDrawable(new Drawable[]{back, fill});
+        bar.setId(0, android.R.id.background);
+        bar.setId(1, android.R.id.progress);
+        for (int i = 0; i < 2; i++) {
+            bar.setLayerHeight(i, px(height));
+            bar.setLayerGravity(i, Gravity.CENTER_VERTICAL | Gravity.FILL_HORIZONTAL);
+        }
+        return bar;
+    }
+
+    /** Qobuz's slider: a 6 high gold track and a large white thumb. */
+    private void qobuzSlider(SeekBar bar) {
+        GradientDrawable thumb = new GradientDrawable();
+        thumb.setShape(GradientDrawable.OVAL);
+        thumb.setColor(PRIMARY);
+        thumb.setSize(px(23), px(23));
+        bar.setProgressTintList(null);
+        bar.setThumbTintList(null);
+        bar.setProgressDrawable(levelBar(6, BORDER, GOLD));
+        bar.setThumb(thumb);
+        bar.setSplitTrack(false);
+        bar.setBackground(null);
+        bar.setPadding(px(12), px(12), px(12), px(12));
+        bar.setThumbOffset(px(11.5f));
+    }
+
 
     private static boolean inRow(View view) {
         Object row = view.getParent();
@@ -354,22 +386,32 @@ public final class Ui {
         return t;
     }
 
-    /** The same row with a slider under its explanation. */
-    public static View slider(Activity activity, String iconName, String title, int max, int start,
-            IntFunction<String> describe, IntConsumer changed) {
+    /** As Qobuz's "Max cache size": title with the value at the right, text, full-width slider. */
+    public static View slider(Activity activity, String title, String text, int max, int start,
+            IntFunction<String> value, IntConsumer changed) {
         Ui ui = new Ui(activity);
-        TextView explanation = ui.words(describe.apply(start), 14, SECONDARY, ui.regular);
         LinearLayout box = new LinearLayout(activity);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.addView(ui.setting(iconName, title, explanation));
+        box.setPadding(0, ui.px(20), 0, ui.px(12));
+        LinearLayout head = new LinearLayout(activity);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.addView(ui.words(title, 17, PRIMARY, ui.bold),
+                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        TextView shown = ui.words(value.apply(start), 14, PRIMARY, ui.regular);
+        head.addView(shown);
+        box.addView(head);
+        TextView explanation = ui.words(text, 14, SECONDARY, ui.regular);
+        explanation.setPadding(0, ui.px(4), 0, ui.px(16));
+        box.addView(explanation);
         SeekBar bar = new SeekBar(activity);
         bar.setMax(max);
         bar.setProgress(start);
-        bar.setPadding(ui.px(68), 0, ui.px(12), ui.px(20));
+        ui.qobuzSlider(bar);
+        ui.styled.put(bar, true);
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar b, int value, boolean fromUser) {
-                explanation.setText(describe.apply(value));
-                changed.accept(value);
+            @Override public void onProgressChanged(SeekBar b, int now, boolean fromUser) {
+                shown.setText(value.apply(now));
+                changed.accept(now);
             }
             @Override public void onStartTrackingTouch(SeekBar b) {}
             @Override public void onStopTrackingTouch(SeekBar b) {}
@@ -460,7 +502,7 @@ public final class Ui {
         LinearLayout row = new LinearLayout(activity);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(px(8), px(8), px(8), px(8));
+        row.setPadding(px(8), px(8), px(4), px(8));
         ImageView cover = new ImageView(activity);
         cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
         cover.setBackground(round(BORDER, 6));
@@ -475,18 +517,23 @@ public final class Ui {
         middle.addView(title);
         middle.addView(artist);
         row.addView(middle, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        ImageView heart = icon("ic_social_favorite", PRIMARY);
+        heart.setPadding(px(10), px(10), px(10), px(10));
+        row.addView(heart, new LinearLayout.LayoutParams(px(44), px(40)));
         ImageView button = icon("ic_player_play", PRIMARY);
-        button.setPadding(px(9), px(9), px(9), px(9));
-        row.addView(button, new LinearLayout.LayoutParams(px(44), px(44)));
+        button.setPadding(px(5), px(4), px(5), px(4));
+        row.addView(button, new LinearLayout.LayoutParams(px(46), px(40)));
         box.addView(row);
         ProgressBar progress = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
         progress.setMax(1000);
-        progress.setProgressTintList(ColorStateList.valueOf(GOLD));
-        progress.setProgressBackgroundTintList(ColorStateList.valueOf(TRACK));
+        progress.setProgressDrawable(levelBar(2, TRACK, GOLD));
+        progress.setMinimumHeight(px(2));
         LinearLayout.LayoutParams line = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, px(3));
-        line.setMargins(px(8), 0, px(8), px(2));
+                LinearLayout.LayoutParams.MATCH_PARENT, px(2));
+        line.setMargins(px(8), 0, px(8), 0);
         box.addView(progress, line);
+        Favourite favourite = new Favourite(heart);
+        heart.setOnClickListener(v -> favourite.toggle());
         box.setOnClickListener(v -> {
             Intent open = activity.getPackageManager().getLaunchIntentForPackage(activity.getPackageName());
             if (open != null) activity.startActivity(open);
@@ -505,9 +552,9 @@ public final class Ui {
         box.setVisibility(View.GONE);
         LinearLayout.LayoutParams outer = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        outer.setMargins(px(8), px(4), px(8), px(4));
+        outer.setMargins(px(8), px(4), px(8), px(1));
         box.setLayoutParams(outer);
-        new Follow(player, box, title, artist, cover, button, progress).run();
+        new Follow(player, box, title, artist, cover, button, progress, favourite).run();
         return box;
     }
 
@@ -523,6 +570,66 @@ public final class Ui {
         return f.get(target);
     }
 
+    /** The heart: whether the song is a favourite, and changing that, through Qobuz. */
+    private final class Favourite {
+        private final ImageView heart;
+        private String track;
+        private boolean liked;
+
+        Favourite(ImageView heart) { this.heart = heart; }
+
+        void show(String id) {
+            track = id;
+            paint(false);
+            if (id == null) return;
+            new Thread(() -> {
+                Boolean found = ask("isFavourite", id, false);
+                activity.runOnUiThread(() -> {
+                    if (id.equals(track) && found != null) paint(found);
+                });
+            }).start();
+        }
+
+        void toggle() {
+            String id = track;
+            if (id == null) return;
+            boolean wanted = !liked;
+            paint(wanted); // at once, and put back if Qobuz refuses
+            new Thread(() -> {
+                Boolean done = ask("setFavourite", id, wanted);
+                if (done == null || !done) {
+                    activity.runOnUiThread(() -> {
+                        if (id.equals(track)) paint(!wanted);
+                        Toast.makeText(activity, "Could not update favourites", Toast.LENGTH_SHORT).show();
+                    });
+                }
+            }).start();
+        }
+
+        private void paint(boolean on) {
+            liked = on;
+            int id = resource(on ? "ic_social_favorite_filled" : "ic_social_favorite", "drawable");
+            if (id == 0) return;
+            Drawable d = activity.getDrawable(id).mutate();
+            d.setTint(PRIMARY);
+            heart.setImageDrawable(d);
+        }
+
+        /** The statistics patch holds the signed-in connection. Null if it cannot say. */
+        private Boolean ask(String method, String id, boolean value) {
+            try {
+                Class<?> art = Class.forName("app.morphe.extension.qobuzstats.Art");
+                if (method.equals("isFavourite")) {
+                    return (Boolean) art.getMethod(method, String.class).invoke(null, id);
+                }
+                return (Boolean) art.getMethod(method, String.class, boolean.class).invoke(null, id, value);
+            } catch (Exception e) {
+                Log.w("QobuzUi", "favourites unavailable", e);
+                return null;
+            }
+        }
+    }
+
     /** Keeps the mini player up to date while its screen is showing. */
     private final class Follow implements Runnable {
         private final Object player;
@@ -530,11 +637,13 @@ public final class Ui {
         private final TextView title, artist;
         private final ImageView cover, button;
         private final ProgressBar progress;
+        private final Favourite favourite;
         private String shown;
         private Boolean wasPlaying;
 
         Follow(Object player, View box, TextView title, TextView artist, ImageView cover,
-                ImageView button, ProgressBar progress) {
+                ImageView button, ProgressBar progress, Favourite favourite) {
+            this.favourite = favourite;
             this.player = player;
             this.box = box;
             this.title = title;
@@ -580,6 +689,10 @@ public final class Ui {
             String key = String.valueOf(member(item, "a"));
             if (key.equals(shown)) return;
             shown = key;
+            Object extras = member(metadata, "K");
+            Object track = extras == null ? null
+                    : ((android.os.Bundle) extras).get("com.qobuz.mobile.TRACK_ID");
+            favourite.show(track == null ? null : track.toString());
             title.setText(name.toString());
             artist.setText(String.valueOf(member(metadata, "b")));
             cover.setImageDrawable(null);

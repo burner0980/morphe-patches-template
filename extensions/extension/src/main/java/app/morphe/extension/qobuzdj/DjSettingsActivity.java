@@ -37,9 +37,9 @@ public final class DjSettingsActivity extends Activity {
         toggle("trim", "ic_player_volume_off", "Trim silence", "Cut quiet starts and reverb tails.");
         toggle("noRepeats", "ic_player_repeat_one", "No repeats", "Skip songs already played this session.");
         toggle("autoFill", "ic_general_loop_infinity", "Keep playing", "Add similar songs after a single song.");
-        list.addView(Ui.slider(this, "ic_player_bedtime", "Crossfade length", 10,
+        list.addView(Ui.slider(this, "Crossfade length", "Used when songs are not blended by bars.", 10,
                 prefs.getInt("fadeSeconds", 8) - 2,
-                value -> (value + 2) + " seconds when songs are not blended by bars.",
+                value -> (value + 2) + " s",
                 value -> prefs.edit().putInt("fadeSeconds", value + 2).apply()));
 
         TextView heading = new TextView(this);
