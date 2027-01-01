@@ -4,11 +4,15 @@ import android.app.Activity;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.res.ColorStateList;
+import android.graphics.Canvas;
+import android.graphics.ColorFilter;
+import android.graphics.Paint;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.util.Log;
 import android.view.Gravity;
@@ -28,6 +32,8 @@ import android.widget.Switch;
 import android.widget.TextView;
 
 import java.util.WeakHashMap;
+import java.util.function.IntConsumer;
+import java.util.function.IntFunction;
 
 /**
  * Gives the extra screens Qobuz's look. Fonts and icons are read from the app they are
@@ -115,20 +121,24 @@ public final class Ui {
         title.setTextColor(PRIMARY);
         title.setTextSize(26);
         title.setTypeface(bold);
-        title.setPadding(px(16), px(12), px(16), px(8));
+        title.setPadding(0, px(8), 0, px(4));
         styled.put(title, true);
         ImageView back = icon("ic_arrow_large_left", PRIMARY);
         back.setPadding(px(16), px(16), px(16), px(4));
         back.setOnClickListener(v -> activity.finish());
         styled.put(back, true);
         frame.addView(back, new LinearLayout.LayoutParams(px(56), px(52)));
-        frame.addView(title);
         // Line the content up with the title, as Qobuz's screens do.
         if (screen instanceof ScrollView && ((ViewGroup) screen).getChildCount() > 0) {
             ((ViewGroup) screen).getChildAt(0).setPadding(px(16), px(8), px(16), px(24));
         }
         if (screen instanceof ScrollView && ((ViewGroup) screen).getChildAt(0) instanceof LinearLayout) {
-            group((LinearLayout) ((ViewGroup) screen).getChildAt(0));
+            LinearLayout page = (LinearLayout) ((ViewGroup) screen).getChildAt(0);
+            group(page);
+            page.addView(title, 0);
+        } else {
+            title.setPadding(px(16), px(8), px(16), px(4));
+            frame.addView(title);
         }
         frame.addView(screen, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
         View player = miniPlayer();
@@ -228,31 +238,57 @@ public final class Ui {
         margins(box, 4);
     }
 
-    private Drawable dot(int size) {
-        GradientDrawable d = new GradientDrawable();
-        d.setShape(GradientDrawable.OVAL);
-        d.setColor(PRIMARY);
-        d.setSize(px(size), px(size));
-        return new InsetDrawable(d, px((32 - size) / 2));
+    /**
+     * Draws only the round thumb. It is 26 wide so that Android makes the switch exactly
+     * 52; the circle is nudged inwards to sit where Qobuz puts it.
+     */
+    private final class Thumb extends Drawable {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private boolean on;
+
+        Thumb() { paint.setColor(PRIMARY); }
+
+        @Override public void draw(Canvas canvas) {
+            Rect b = getBounds();
+            canvas.drawCircle(b.exactCenterX() + (on ? -3 : 3) * dp, b.exactCenterY(),
+                    (on ? 12 : 8) * dp, paint);
+        }
+
+        @Override public boolean isStateful() { return true; }
+
+        @Override protected boolean onStateChange(int[] state) {
+            boolean checked = false;
+            for (int s : state) checked |= s == android.R.attr.state_checked;
+            if (checked == on) return false;
+            on = checked;
+            invalidateSelf();
+            return true;
+        }
+
+        @Override public int getIntrinsicWidth() { return px(26); }
+        @Override public int getIntrinsicHeight() { return px(32); }
+        @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); }
+        @Override public void setColorFilter(ColorFilter filter) { paint.setColorFilter(filter); }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
     }
 
     private void qobuzSwitch(Switch s) {
-        int[] on = {android.R.attr.state_checked};
-        StateListDrawable thumb = new StateListDrawable();
-        thumb.addState(on, dot(24));
-        thumb.addState(new int[]{}, dot(16));
         StateListDrawable track = new StateListDrawable();
         GradientDrawable gold = round(GOLD, 16), grey = round(TRACK, 16);
         gold.setSize(px(52), px(32));
         grey.setSize(px(52), px(32));
-        track.addState(on, gold);
+        track.addState(new int[]{android.R.attr.state_checked}, gold);
         track.addState(new int[]{}, grey);
         s.setThumbTintList(null);
         s.setTrackTintList(null);
-        s.setThumbDrawable(thumb);
+        s.setThumbDrawable(new Thumb());
         s.setTrackDrawable(track);
         s.setShowText(false);
+        s.setThumbTextPadding(0);
+        s.setSwitchPadding(0);
         s.setSwitchMinWidth(px(52));
+        s.setBackground(null);
+        s.setPadding(0, 0, 0, 0);
     }
 
     private ImageView icon(String name, int colour) {
@@ -280,22 +316,82 @@ public final class Ui {
     /** A setting as on Qobuz's Playback page: round icon, title, explanation, switch. */
     public static View row(Activity activity, String iconName, String title, String text, Switch toggle) {
         Ui ui = new Ui(activity);
+        LinearLayout row = ui.setting(iconName, title, ui.words(text, 14, SECONDARY, ui.regular));
+        row.addView(toggle);
+        ui.styled.put(toggle, true);
+        ui.qobuzSwitch(toggle);
+        row.setOnClickListener(v -> toggle.toggle());
+        return row;
+    }
+
+    /** Round icon, bold title and an explanation, 88 high like Qobuz's rows. */
+    private LinearLayout setting(String iconName, String title, TextView explanation) {
         LinearLayout row = new LinearLayout(activity);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, ui.px(14), 0, ui.px(14));
-        ImageView image = ui.icon(iconName, PRIMARY);
-        image.setPadding(ui.px(11), ui.px(11), ui.px(11), ui.px(11));
-        image.setBackground(ui.round(CARD, 100));
-        row.addView(image, new LinearLayout.LayoutParams(ui.px(44), ui.px(44)));
+        row.setPadding(0, px(14), 0, px(14));
+        row.setMinimumHeight(px(90));
+        ImageView image = icon(iconName, PRIMARY);
+        image.setPadding(px(11), px(11), px(11), px(11));
+        image.setBackground(round(CARD, 100));
+        row.addView(image, new LinearLayout.LayoutParams(px(44), px(44)));
         LinearLayout middle = new LinearLayout(activity);
         middle.setOrientation(LinearLayout.VERTICAL);
-        middle.setPadding(ui.px(16), 0, ui.px(12), 0);
-        middle.addView(ui.words(title, 15, PRIMARY, ui.bold));
-        middle.addView(ui.words(text, 13, SECONDARY, ui.regular));
+        middle.setPadding(px(16), 0, px(20), 0);
+        middle.addView(words(title, 16, PRIMARY, bold));
+        explanation.setLineSpacing(px(2), 1f);
+        explanation.setPadding(0, px(2), 0, 0);
+        middle.addView(explanation);
         row.addView(middle, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-        row.addView(toggle);
-        row.setOnClickListener(v -> toggle.toggle());
+        return row;
+    }
+
+    /** The grey line under a page's title. */
+    public static View subtitle(Activity activity, String text) {
+        Ui ui = new Ui(activity);
+        TextView t = ui.words(text, 15, SECONDARY, ui.regular);
+        t.setPadding(0, ui.px(2), 0, ui.px(22));
+        return t;
+    }
+
+    /** The same row with a slider under its explanation. */
+    public static View slider(Activity activity, String iconName, String title, int max, int start,
+            IntFunction<String> describe, IntConsumer changed) {
+        Ui ui = new Ui(activity);
+        TextView explanation = ui.words(describe.apply(start), 14, SECONDARY, ui.regular);
+        LinearLayout box = new LinearLayout(activity);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(ui.setting(iconName, title, explanation));
+        SeekBar bar = new SeekBar(activity);
+        bar.setMax(max);
+        bar.setProgress(start);
+        bar.setPadding(ui.px(68), 0, ui.px(12), ui.px(20));
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar b, int value, boolean fromUser) {
+                explanation.setText(describe.apply(value));
+                changed.accept(value);
+            }
+            @Override public void onStartTrackingTouch(SeekBar b) {}
+            @Override public void onStopTrackingTouch(SeekBar b) {}
+        });
+        box.addView(bar);
+        return box;
+    }
+
+    /** A line as on Qobuz's Settings page: icon, label, chevron. */
+    public static View item(Activity activity, String iconName, String label, Runnable action) {
+        Ui ui = new Ui(activity);
+        LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(ui.px(48));
+        row.addView(ui.icon(iconName, PRIMARY), new LinearLayout.LayoutParams(ui.px(22), ui.px(22)));
+        TextView t = ui.words(label, 15, PRIMARY, ui.semi);
+        t.setPadding(ui.px(16), 0, ui.px(8), 0);
+        row.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        row.addView(ui.icon("ic_arrow_small_right", SECONDARY),
+                new LinearLayout.LayoutParams(ui.px(20), ui.px(20)));
+        row.setOnClickListener(v -> action.run());
         return row;
     }
 

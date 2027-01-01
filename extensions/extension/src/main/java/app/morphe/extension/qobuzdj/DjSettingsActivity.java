@@ -5,17 +5,19 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.SharedPreferences;
 import android.os.Bundle;
-import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
+import android.widget.Toast;
 
-/** The "Qobuz DJ" screen, opened from its own launcher icon. */
+import app.morphe.extension.qobuzui.Ui;
+
+/** The "Auto DJ" screen, laid out like Qobuz's Playback and Settings pages. */
 public final class DjSettingsActivity extends Activity {
     private SharedPreferences prefs;
     private LinearLayout list;
+    private TextView log;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -24,12 +26,8 @@ public final class DjSettingsActivity extends Activity {
         setTitle("Auto DJ");
         list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
-        list.setPadding(48, 48, 48, 48);
 
-        TextView intro = new TextView(this);
-        intro.setText("Customise how one song flows into the next.");
-        intro.setTextSize(13);
-        list.addView(intro);
+        list.addView(Ui.subtitle(this, "Customise how one song flows into the next."));
         toggle("crossfade", "ic_arrow_two_way_in_sides", "Crossfade", "Blend the end of a song into the next.");
         toggle("beatMatch", "ic_arrow_refresh", "Beat matching", "Nudge the tempo so the beats line up.");
         toggle("useBars", "ic_display_split_view", "Blend by bars", "Use 8 or 16 bars for matched songs.");
@@ -39,70 +37,55 @@ public final class DjSettingsActivity extends Activity {
         toggle("trim", "ic_player_volume_off", "Trim silence", "Cut quiet starts and reverb tails.");
         toggle("noRepeats", "ic_player_repeat_one", "No repeats", "Skip songs already played this session.");
         toggle("autoFill", "ic_general_loop_infinity", "Keep playing", "Add similar songs after a single song.");
-        heading("Crossfade length");
-        fadeSlider();
-        heading("Session and log");
+        list.addView(Ui.slider(this, "ic_player_bedtime", "Crossfade length", 10,
+                prefs.getInt("fadeSeconds", 8) - 2,
+                value -> (value + 2) + " seconds when songs are not blended by bars.",
+                value -> prefs.edit().putInt("fadeSeconds", value + 2).apply()));
 
-        button("Forget played songs", () -> getSharedPreferences("qobuz_dj_session", MODE_PRIVATE)
-                .edit().putString("played", "").putString("skipped", "").apply());
-
-        TextView log = new TextView(this);
+        TextView heading = new TextView(this);
+        heading.setText("Session and log");
+        heading.setTextSize(19);
+        list.addView(heading);
+        item("ic_action_delete", "Forget played songs", () -> {
+            getSharedPreferences("qobuz_dj_session", MODE_PRIVATE)
+                    .edit().putString("played", "").putString("skipped", "").apply();
+            say("Played songs forgotten");
+        });
+        item("ic_arrow_refresh", "Refresh log", this::showLog);
+        item("ic_library_add_to_playlist", "Copy log", () -> {
+            ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
+                    .setPrimaryClip(ClipData.newPlainText("Qobuz DJ log", DjLog.read()));
+            say("Log copied");
+        });
+        item("ic_action_delete", "Clear log", () -> {
+            DjLog.clear();
+            showLog();
+        });
+        log = new TextView(this);
         log.setTextSize(11);
         log.setTextIsSelectable(true);
-        button("Refresh log", () -> log.setText(DjLog.read()));
-        button("Copy log", () -> ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
-                .setPrimaryClip(ClipData.newPlainText("Qobuz DJ log", DjLog.read())));
-        button("Clear log", () -> {
-            DjLog.clear();
-            log.setText("");
-        });
         list.addView(log);
-        log.setText(DjLog.read());
+        showLog();
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFitsSystemWindows(true);
         scroll.addView(list);
         setContentView(scroll);
-        app.morphe.extension.qobuzui.Ui.apply(this);
+        Ui.apply(this);
     }
+
+    private void showLog() { log.setText(DjLog.read()); }
+
+    private void say(String message) { Toast.makeText(this, message, Toast.LENGTH_SHORT).show(); }
 
     private void toggle(String key, String icon, String title, String text) {
         Switch s = new Switch(this);
         s.setChecked(prefs.getBoolean(key, true));
         s.setOnCheckedChangeListener((view, on) -> prefs.edit().putBoolean(key, on).apply());
-        list.addView(app.morphe.extension.qobuzui.Ui.row(this, icon, title, text, s));
+        list.addView(Ui.row(this, icon, title, text, s));
     }
 
-    private void heading(String text) {
-        TextView t = new TextView(this);
-        t.setText(text);
-        t.setTextSize(19);
-        list.addView(t);
-    }
-
-    private void button(String title, Runnable action) {
-        Button b = new Button(this);
-        b.setText(title);
-        b.setOnClickListener(v -> action.run());
-        list.addView(b);
-    }
-
-    private void fadeSlider() {
-        final TextView label = new TextView(this);
-        SeekBar bar = new SeekBar(this);
-        bar.setMax(10);
-        int now = prefs.getInt("fadeSeconds", 8);
-        bar.setProgress(now - 2);
-        label.setText("Crossfade without bars: " + now + " s");
-        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar b, int value, boolean fromUser) {
-                label.setText("Crossfade without bars: " + (value + 2) + " s");
-                prefs.edit().putInt("fadeSeconds", value + 2).apply();
-            }
-            @Override public void onStartTrackingTouch(SeekBar b) {}
-            @Override public void onStopTrackingTouch(SeekBar b) {}
-        });
-        list.addView(label);
-        list.addView(bar);
+    private void item(String icon, String label, Runnable action) {
+        list.addView(Ui.item(this, icon, label, action));
     }
 }
