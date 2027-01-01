@@ -8,6 +8,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.util.Log;
 import android.view.Gravity;
@@ -20,6 +21,7 @@ import android.widget.EditText;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.Switch;
@@ -41,7 +43,7 @@ public final class Ui {
     private final Activity activity;
     private final float dp;
     private final Typeface regular, semi, bold;
-    private final WeakHashMap<View, Boolean> styled = new WeakHashMap<>();
+    private static final WeakHashMap<View, Boolean> styled = new WeakHashMap<>();
 
     public static int accent() { return GOLD; }
 
@@ -111,16 +113,26 @@ public final class Ui {
         TextView title = new TextView(activity);
         title.setText(String.valueOf(activity.getTitle()).replace("Qobuz ", ""));
         title.setTextColor(PRIMARY);
-        title.setTextSize(28);
+        title.setTextSize(26);
         title.setTypeface(bold);
-        title.setPadding(px(16), px(20), px(16), px(4));
+        title.setPadding(px(16), px(12), px(16), px(8));
         styled.put(title, true);
+        ImageView back = icon("ic_arrow_large_left", PRIMARY);
+        back.setPadding(px(16), px(16), px(16), px(4));
+        back.setOnClickListener(v -> activity.finish());
+        styled.put(back, true);
+        frame.addView(back, new LinearLayout.LayoutParams(px(56), px(52)));
         frame.addView(title);
         // Line the content up with the title, as Qobuz's screens do.
         if (screen instanceof ScrollView && ((ViewGroup) screen).getChildCount() > 0) {
             ((ViewGroup) screen).getChildAt(0).setPadding(px(16), px(8), px(16), px(24));
         }
+        if (screen instanceof ScrollView && ((ViewGroup) screen).getChildAt(0) instanceof LinearLayout) {
+            group((LinearLayout) ((ViewGroup) screen).getChildAt(0));
+        }
         frame.addView(screen, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
+        View player = miniPlayer();
+        if (player != null) frame.addView(player);
         View divider = new View(activity);
         divider.setBackgroundColor(CARD);
         styled.put(divider, true);
@@ -159,10 +171,9 @@ public final class Ui {
             int[][] states = {{android.R.attr.state_checked}, {}};
             ColorStateList tint = new ColorStateList(states, new int[]{PRIMARY, SECONDARY});
             if (box instanceof Switch) {
-                ((Switch) box).setThumbTintList(tint);
-                ((Switch) box).setTrackTintList(new ColorStateList(states, new int[]{SECONDARY, TRACK}));
+                qobuzSwitch((Switch) box);
             } else {
-                box.setButtonTintList(tint);
+                box.setButtonTintList(new ColorStateList(states, new int[]{GOLD, SECONDARY}));
             }
         } else if (view instanceof EditText) {
             EditText field = (EditText) view;
@@ -215,6 +226,282 @@ public final class Ui {
         box.setTextSize(14);
         box.setPadding(px(18), px(11), px(18), px(11));
         margins(box, 4);
+    }
+
+    private Drawable dot(int size) {
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.OVAL);
+        d.setColor(PRIMARY);
+        d.setSize(px(size), px(size));
+        return new InsetDrawable(d, px((32 - size) / 2));
+    }
+
+    private void qobuzSwitch(Switch s) {
+        int[] on = {android.R.attr.state_checked};
+        StateListDrawable thumb = new StateListDrawable();
+        thumb.addState(on, dot(24));
+        thumb.addState(new int[]{}, dot(16));
+        StateListDrawable track = new StateListDrawable();
+        GradientDrawable gold = round(GOLD, 16), grey = round(TRACK, 16);
+        gold.setSize(px(52), px(32));
+        grey.setSize(px(52), px(32));
+        track.addState(on, gold);
+        track.addState(new int[]{}, grey);
+        s.setThumbTintList(null);
+        s.setTrackTintList(null);
+        s.setThumbDrawable(thumb);
+        s.setTrackDrawable(track);
+        s.setShowText(false);
+        s.setSwitchMinWidth(px(52));
+    }
+
+    private ImageView icon(String name, int colour) {
+        ImageView image = new ImageView(activity);
+        int id = resource(name, "drawable");
+        if (id != 0) {
+            Drawable d = activity.getDrawable(id).mutate();
+            d.setTint(colour);
+            image.setImageDrawable(d);
+        }
+        image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        return image;
+    }
+
+    private TextView words(String value, float size, int colour, Typeface face) {
+        TextView t = new TextView(activity);
+        t.setText(value);
+        t.setTextSize(size);
+        t.setTextColor(colour);
+        t.setTypeface(face);
+        styled.put(t, true);
+        return t;
+    }
+
+    /** A setting as on Qobuz's Playback page: round icon, title, explanation, switch. */
+    public static View row(Activity activity, String iconName, String title, String text, Switch toggle) {
+        Ui ui = new Ui(activity);
+        LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, ui.px(14), 0, ui.px(14));
+        ImageView image = ui.icon(iconName, PRIMARY);
+        image.setPadding(ui.px(11), ui.px(11), ui.px(11), ui.px(11));
+        image.setBackground(ui.round(CARD, 100));
+        row.addView(image, new LinearLayout.LayoutParams(ui.px(44), ui.px(44)));
+        LinearLayout middle = new LinearLayout(activity);
+        middle.setOrientation(LinearLayout.VERTICAL);
+        middle.setPadding(ui.px(16), 0, ui.px(12), 0);
+        middle.addView(ui.words(title, 15, PRIMARY, ui.bold));
+        middle.addView(ui.words(text, 13, SECONDARY, ui.regular));
+        row.addView(middle, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        row.addView(toggle);
+        row.setOnClickListener(v -> toggle.toggle());
+        return row;
+    }
+
+    /** Puts each heading and what follows it into a rounded card, as on Qobuz's Settings page. */
+    public static void cards(Activity activity, LinearLayout list) {
+        try {
+            new Ui(activity).group(list);
+        } catch (Throwable t) {
+            Log.w("QobuzUi", "not grouped", t);
+        }
+    }
+
+    private boolean isHeading(View view) {
+        if (!(view instanceof TextView) || view instanceof Button || view instanceof EditText) return false;
+        float sp = ((TextView) view).getTextSize() / activity.getResources().getDisplayMetrics().scaledDensity;
+        return sp >= 17 && sp < 30;
+    }
+
+    private void group(LinearLayout list) {
+        View[] children = new View[list.getChildCount()];
+        for (int i = 0; i < children.length; i++) children[i] = list.getChildAt(i);
+        list.removeAllViews();
+        LinearLayout card = null;
+        for (View child : children) {
+            if (isHeading(child)) {
+                card = new LinearLayout(activity);
+                card.setOrientation(LinearLayout.VERTICAL);
+                card.setBackground(round(CARD, 12));
+                card.setPadding(px(16), px(16), px(16), px(12));
+                styled.put(card, true);
+                LinearLayout.LayoutParams where = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                where.topMargin = px(16);
+                list.addView(card, where);
+                TextView header = (TextView) child;
+                header.setAllCaps(true);
+                header.setTextSize(12);
+                header.setTextColor(SECONDARY);
+                header.setTypeface(semi);
+                header.setLetterSpacing(0.04f);
+                header.setPadding(0, 0, 0, px(12));
+                styled.put(header, true);
+                card.addView(header);
+            } else if (card != null) {
+                card.addView(child);
+            } else {
+                list.addView(child);
+            }
+        }
+    }
+
+    /** The song in Qobuz's player. Needs the statistics patch, which keeps hold of the player. */
+    private View miniPlayer() {
+        Object found;
+        try {
+            found = Class.forName("app.morphe.extension.qobuzstats.Recorder").getMethod("player").invoke(null);
+        } catch (Throwable notInstalled) {
+            return null;
+        }
+        if (found == null) return null;
+        final Object player = found;
+
+        LinearLayout box = new LinearLayout(activity);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(outlined(CARD, 12));
+        LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(px(8), px(8), px(8), px(8));
+        ImageView cover = new ImageView(activity);
+        cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        cover.setBackground(round(BORDER, 6));
+        cover.setClipToOutline(true);
+        row.addView(cover, new LinearLayout.LayoutParams(px(40), px(40)));
+        LinearLayout middle = new LinearLayout(activity);
+        middle.setOrientation(LinearLayout.VERTICAL);
+        middle.setPadding(px(10), 0, px(8), 0);
+        TextView title = words("", 14, PRIMARY, semi), artist = words("", 12, SECONDARY, regular);
+        title.setSingleLine(true);
+        artist.setSingleLine(true);
+        middle.addView(title);
+        middle.addView(artist);
+        row.addView(middle, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        ImageView button = icon("ic_player_play", PRIMARY);
+        button.setPadding(px(9), px(9), px(9), px(9));
+        row.addView(button, new LinearLayout.LayoutParams(px(44), px(44)));
+        box.addView(row);
+        ProgressBar progress = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
+        progress.setMax(1000);
+        progress.setProgressTintList(ColorStateList.valueOf(GOLD));
+        progress.setProgressBackgroundTintList(ColorStateList.valueOf(TRACK));
+        LinearLayout.LayoutParams line = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, px(3));
+        line.setMargins(px(8), 0, px(8), px(2));
+        box.addView(progress, line);
+        box.setOnClickListener(v -> {
+            Intent open = activity.getPackageManager().getLaunchIntentForPackage(activity.getPackageName());
+            if (open != null) activity.startActivity(open);
+        });
+        button.setOnClickListener(v -> {
+            try {
+                boolean playing = (Boolean) call(player, "s");
+                java.lang.reflect.Method set = player.getClass().getMethod("U", boolean.class);
+                set.setAccessible(true);
+                set.invoke(player, !playing);
+            } catch (Exception e) {
+                Log.w("QobuzUi", "play or pause failed", e);
+            }
+        });
+        styled.put(box, true);
+        box.setVisibility(View.GONE);
+        LinearLayout.LayoutParams outer = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        outer.setMargins(px(8), px(4), px(8), px(4));
+        box.setLayoutParams(outer);
+        new Follow(player, box, title, artist, cover, button, progress).run();
+        return box;
+    }
+
+    private static Object call(Object target, String name) throws Exception {
+        java.lang.reflect.Method m = target.getClass().getMethod(name);
+        m.setAccessible(true);
+        return m.invoke(target);
+    }
+
+    private static Object member(Object target, String name) throws Exception {
+        java.lang.reflect.Field f = target.getClass().getDeclaredField(name);
+        f.setAccessible(true);
+        return f.get(target);
+    }
+
+    /** Keeps the mini player up to date while its screen is showing. */
+    private final class Follow implements Runnable {
+        private final Object player;
+        private final View box;
+        private final TextView title, artist;
+        private final ImageView cover, button;
+        private final ProgressBar progress;
+        private String shown;
+        private Boolean wasPlaying;
+
+        Follow(Object player, View box, TextView title, TextView artist, ImageView cover,
+                ImageView button, ProgressBar progress) {
+            this.player = player;
+            this.box = box;
+            this.title = title;
+            this.artist = artist;
+            this.cover = cover;
+            this.button = button;
+            this.progress = progress;
+        }
+
+        @Override public void run() {
+            if (activity.isDestroyed()) return;
+            try {
+                update();
+            } catch (Exception e) {
+                Log.w("QobuzUi", "mini player", e);
+            }
+            box.postDelayed(this, 1000);
+        }
+
+        private void update() throws Exception {
+            Object item = call(player, "N");
+            if (item == null) {
+                box.setVisibility(View.GONE);
+                return;
+            }
+            Object metadata = member(item, "d");
+            Object name = member(metadata, "a");
+            if (name == null) return;
+            box.setVisibility(View.VISIBLE);
+            boolean playing = (Boolean) call(player, "s");
+            if (wasPlaying == null || wasPlaying != playing) {
+                wasPlaying = playing;
+                int id = resource(playing ? "ic_player_pause" : "ic_player_play", "drawable");
+                if (id != 0) {
+                    Drawable d = activity.getDrawable(id).mutate();
+                    d.setTint(PRIMARY);
+                    button.setImageDrawable(d);
+                }
+            }
+            long duration = (Long) call(player, "getDuration");
+            long position = (Long) call(player, "getCurrentPosition");
+            progress.setProgress(duration > 0 ? (int) (position * 1000 / duration) : 0);
+            String key = String.valueOf(member(item, "a"));
+            if (key.equals(shown)) return;
+            shown = key;
+            title.setText(name.toString());
+            artist.setText(String.valueOf(member(metadata, "b")));
+            cover.setImageDrawable(null);
+            android.net.Uri art = (android.net.Uri) member(metadata, "n");
+            if (art == null) return;
+            new Thread(() -> {
+                try (java.io.InputStream in = art.toString().startsWith("http")
+                        ? new java.net.URL(art.toString()).openStream()
+                        : activity.getContentResolver().openInputStream(art)) {
+                    android.graphics.Bitmap picture = android.graphics.BitmapFactory.decodeStream(in);
+                    activity.runOnUiThread(() -> {
+                        if (key.equals(shown)) cover.setImageBitmap(picture);
+                    });
+                } catch (Exception e) {
+                    Log.w("QobuzUi", "no cover", e);
+                }
+            }).start();
+        }
     }
 
     /** Chips in a sideways row, white pill for the main action, grey pills for the rest. */

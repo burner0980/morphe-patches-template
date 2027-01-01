@@ -76,6 +76,9 @@ public final class Recorder {
 
     public static void onApp(Application application) { app = application; }
 
+    /** Qobuz's player, for the other screens' mini player. */
+    public static Object player() { return player; }
+
     public static void onPlayer(Object exoPlayer) {
         if (player == null) main.postDelayed(Recorder::poll, 1000);
         player = exoPlayer;

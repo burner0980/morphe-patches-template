@@ -21,21 +21,27 @@ public final class DjSettingsActivity extends Activity {
         super.onCreate(saved);
         prefs = getSharedPreferences(DjSettings.FILE, MODE_PRIVATE);
         DjLog.init(this);
-        setTitle("Qobuz DJ");
+        setTitle("Auto DJ");
         list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         list.setPadding(48, 48, 48, 48);
 
-        toggle("crossfade", "Crossfade");
-        toggle("beatMatch", "Beat matching");
-        toggle("useBars", "Beat-matched blends of 8 or 16 bars");
-        toggle("bassSwap", "Bass swap");
-        toggle("phrases", "Start blends on a phrase");
-        toggle("levelling", "Volume levelling (turns loud songs down)");
-        toggle("autoFill", "Add similar songs when a single-song queue ends");
-        toggle("trim", "Trim silence and reverb tails");
-        toggle("noRepeats", "Skip songs already played this session");
+        TextView intro = new TextView(this);
+        intro.setText("Customise how one song flows into the next.");
+        intro.setTextSize(13);
+        list.addView(intro);
+        toggle("crossfade", "ic_arrow_two_way_in_sides", "Crossfade", "Blend the end of a song into the next.");
+        toggle("beatMatch", "ic_arrow_refresh", "Beat matching", "Nudge the tempo so the beats line up.");
+        toggle("useBars", "ic_display_split_view", "Blend by bars", "Use 8 or 16 bars for matched songs.");
+        toggle("phrases", "ic_player_queue", "Phrase alignment", "Start blends where a musical phrase does.");
+        toggle("bassSwap", "ic_player_adjust_volume_low", "Bass swap", "Hand the bass over midway through.");
+        toggle("levelling", "ic_player_adjust_volume_default", "Volume levelling", "Turn loud songs down.");
+        toggle("trim", "ic_player_volume_off", "Trim silence", "Cut quiet starts and reverb tails.");
+        toggle("noRepeats", "ic_player_repeat_one", "No repeats", "Skip songs already played this session.");
+        toggle("autoFill", "ic_general_loop_infinity", "Keep playing", "Add similar songs after a single song.");
+        heading("Crossfade length");
         fadeSlider();
+        heading("Session and log");
 
         button("Forget played songs", () -> getSharedPreferences("qobuz_dj_session", MODE_PRIVATE)
                 .edit().putString("played", "").putString("skipped", "").apply());
@@ -60,14 +66,18 @@ public final class DjSettingsActivity extends Activity {
         app.morphe.extension.qobuzui.Ui.apply(this);
     }
 
-    private void toggle(String key, String title) {
+    private void toggle(String key, String icon, String title, String text) {
         Switch s = new Switch(this);
-        s.setText(title);
-        s.setTextSize(16);
-        s.setPadding(0, 24, 0, 24);
         s.setChecked(prefs.getBoolean(key, true));
         s.setOnCheckedChangeListener((view, on) -> prefs.edit().putBoolean(key, on).apply());
-        list.addView(s);
+        list.addView(app.morphe.extension.qobuzui.Ui.row(this, icon, title, text, s));
+    }
+
+    private void heading(String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(19);
+        list.addView(t);
     }
 
     private void button(String title, Runnable action) {

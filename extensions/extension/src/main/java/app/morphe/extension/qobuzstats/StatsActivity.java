@@ -257,6 +257,7 @@ public final class StatsActivity extends Activity {
             case 5: discover(r); break;
             default: forYou(r);
         }
+        app.morphe.extension.qobuzui.Ui.cards(this, report);
     }
 
     private void overview(Report r) {
