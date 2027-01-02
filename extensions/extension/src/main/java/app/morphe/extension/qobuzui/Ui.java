@@ -48,7 +48,7 @@ public final class Ui {
 
     // Qobuz's dark theme, measured from the app's own screens.
     private static final int SURFACE = 0xff121212, CARD = 0xff242424, BORDER = 0xff323232,
-            PRIMARY = 0xffffffff, SECONDARY = 0xffbdbdbd, TRACK = 0xff424242, GOLD = 0xffffcb75;
+            TRACK = 0xff424242, GOLD = 0xffffcb75;
 
     private final Activity activity;
     private final float dp;
@@ -56,6 +56,13 @@ public final class Ui {
     private static final WeakHashMap<View, Boolean> styled = new WeakHashMap<>();
 
     public static int accent() { return GOLD; }
+    public static final int PRIMARY = 0xffffffff, SECONDARY = 0xffbdbdbd;
+
+    /** Text in Qobuz's font and colours, which the automatic styling leaves alone. */
+    public static TextView text(Activity activity, String value, float size, int colour, boolean strong) {
+        Ui ui = new Ui(activity);
+        return ui.words(value, size, colour, strong ? ui.semi : ui.regular);
+    }
 
     private Ui(Activity activity) {
         this.activity = activity;
@@ -141,8 +148,18 @@ public final class Ui {
             group(page);
             page.addView(title, 0);
         } else {
-            title.setPadding(px(16), px(8), px(16), px(4));
-            frame.addView(title);
+            // Pinned headers take room already, so the title shares the arrow's line.
+            frame.removeView(back);
+            LinearLayout head = new LinearLayout(activity);
+            head.setOrientation(LinearLayout.HORIZONTAL);
+            head.setGravity(Gravity.CENTER_VERTICAL);
+            back.setPadding(px(16), px(14), px(16), px(14));
+            head.addView(back, new LinearLayout.LayoutParams(px(56), px(52)));
+            title.setPadding(0, 0, px(16), 0);
+            title.setTextSize(22);
+            head.addView(title);
+            styled.put(head, true);
+            frame.addView(head);
         }
         frame.addView(screen, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
         View player = miniPlayer();
@@ -812,8 +829,9 @@ public final class Ui {
         b.setTypeface(semi);
         b.setTextSize(14);
         b.setStateListAnimator(null);
-        b.setMinHeight(px(44));
-        b.setMinimumHeight(px(44));
+        int height = inRow(b) ? 40 : 44;
+        b.setMinHeight(px(height));
+        b.setMinimumHeight(px(height));
         if (inRow(b)) {
             StateListDrawable back = new StateListDrawable();
             back.addState(new int[]{android.R.attr.state_selected}, round(PRIMARY, 100));

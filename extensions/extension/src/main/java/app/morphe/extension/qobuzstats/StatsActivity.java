@@ -14,6 +14,9 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
+
+import app.morphe.extension.qobuzui.Ui;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -33,7 +36,6 @@ public final class StatsActivity extends Activity {
     private static final int EXPORT = 51, CARD = 52;
     private LinearLayout report;
     private HorizontalScrollView period;
-    private Button clear;
     private int chosen = 1, page, monthsBack;
     private boolean confirming;
     private Report last;
@@ -148,12 +150,14 @@ public final class StatsActivity extends Activity {
         float dp = getResources().getDisplayMetrics().density;
         LinearLayout pinned = new LinearLayout(this);
         pinned.setOrientation(LinearLayout.VERTICAL);
-        pinned.setPadding((int) (16 * dp), (int) (8 * dp), (int) (16 * dp), (int) (4 * dp));
+        pinned.setPadding(0, (int) (4 * dp), 0, (int) (4 * dp));
+        tabs.setPadding((int) (14 * dp), 0, (int) (14 * dp), 0);
         pinned.addView(across);
         tabs.getChildAt(0).setSelected(true);
         // Periods as a row of chips, the chosen one white.
         LinearLayout choices = new LinearLayout(this);
         choices.setOrientation(LinearLayout.HORIZONTAL);
+        choices.setPadding((int) (14 * dp), 0, (int) (14 * dp), 0);
         for (int i = 0; i < PERIODS.length; i++) {
             final int which = i;
             button(choices, PERIODS[i], () -> {
@@ -171,19 +175,6 @@ public final class StatsActivity extends Activity {
         report = new LinearLayout(this);
         report.setOrientation(LinearLayout.VERTICAL);
         list.addView(report);
-        button(list, "Export as CSV", () -> create("text/csv", "qobuz-listening.csv", EXPORT));
-        clear = button(list, "Delete all statistics", () -> {
-            if (!confirming) {
-                confirming = true;
-                clear.setText("Tap again to delete everything");
-                return;
-            }
-            confirming = false;
-            clear.setText("Delete all statistics");
-            Recorder.file(this).delete();
-            refresh();
-        });
-
         list.setPadding((int) (16 * dp), 0, (int) (16 * dp), (int) (24 * dp));
         scroll = new ScrollView(this);
         scroll.addView(list);
@@ -192,7 +183,7 @@ public final class StatsActivity extends Activity {
         root.addView(pinned);
         root.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
         setContentView(root);
-        app.morphe.extension.qobuzui.Ui.apply(this);
+        Ui.apply(this);
     }
 
     private void create(String type, String name, int request) {
@@ -257,27 +248,113 @@ public final class StatsActivity extends Activity {
             case 5: discover(r); break;
             default: forYou(r);
         }
-        app.morphe.extension.qobuzui.Ui.cards(this, report);
+        Ui.cards(this, report);
     }
 
     private void overview(Report r) {
         text(Report.time(r.seconds), 34);
-        text(r.plays + " plays  ·  " + r.tracks.size() + " songs  ·  " + r.artists.size()
-                + " artists  ·  " + r.streak + " day streak", 14);
+        note(r.plays + " plays  ·  " + r.tracks.size() + " songs  ·  " + r.artists.size()
+                + " artists  ·  " + r.streak + " day streak");
         if (chosen != 3) comparison(r);
         text("Insights", 19);
-        String insights = r.sessions + " sessions, longest " + Report.time(r.longestSession)
-                + "\nSkips: " + r.skips
-                + "\nAlbum runs (3+ songs in a row): " + r.albumRuns;
-        if (r.biggestDay > 0) insights += "\nBiggest day: " + date(r.biggestDay) + ", " + Report.time(r.biggestDaySeconds);
-        if (r.repeatCount > 1) insights += "\nMost repeated in a day: " + r.repeated + " (" + r.repeatCount + " times)";
-        text(insights, 14);
+        fact("Sessions", String.valueOf(r.sessions));
+        fact("Longest session", Report.time(r.longestSession));
+        fact("Skips", String.valueOf(r.skips));
+        fact("Album runs", String.valueOf(r.albumRuns));
+        if (r.biggestDay > 0) fact("Biggest day", date(r.biggestDay) + "  ·  " + Report.time(r.biggestDaySeconds));
+        if (r.repeatCount > 1) line(null, null, r.repeated, "Most repeated in a day", r.repeatCount + " times");
         ranking("Top artists", r.byArtist);
         ranking("Top songs", r.byTrack);
         ranking("Top albums", r.byAlbum);
         ranking("Top genres", r.byGenre);
-        if (!Art.problem.isEmpty()) text("Some pictures are missing: " + Art.problem, 13);
+        if (!Art.problem.isEmpty()) note("Some pictures are missing: " + Art.problem);
+        text("Manage", 19);
+        item("ic_action_share", "Export as CSV", () -> create("text/csv", "qobuz-listening.csv", EXPORT));
+        item("ic_action_delete", "Delete all statistics", () -> {
+            if (!confirming) {
+                confirming = true;
+                Toast.makeText(this, "Tap again to delete everything", Toast.LENGTH_LONG).show();
+                return;
+            }
+            confirming = false;
+            Recorder.file(this).delete();
+            refresh();
+        });
     }
+
+    /** A label with its figure at the right. */
+    private void fact(String label, String value) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(0, dp(9), 0, dp(9));
+        row.addView(Ui.text(this, label, 15, Ui.PRIMARY, false),
+                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        row.addView(Ui.text(this, value, 15, Ui.SECONDARY, false));
+        report.addView(row);
+    }
+
+    private void item(String icon, String label, Runnable action) {
+        report.addView(Ui.item(this, icon, label, action));
+    }
+
+    private void note(String value) {
+        TextView t = Ui.text(this, value, 13, Ui.SECONDARY, false);
+        t.setPadding(0, dp(6), 0, dp(4));
+        report.addView(t);
+    }
+
+    private int dp(float value) { return Math.round(value * getResources().getDisplayMetrics().density); }
+
+    /**
+     * A row like a Qobuz track list: picture, title over subtitle, detail at the right.
+     * kind is "album", "artist" or null for no picture; name is what to look up.
+     */
+    private void line(String kind, String name, String title, String subtitle, String detail) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(7), 0, dp(7));
+        if (kind != null) {
+            ImageView picture = new ImageView(this);
+            picture.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            clip(picture, kind.equals("artist"));
+            row.addView(picture, new LinearLayout.LayoutParams(dp(46), dp(46)));
+            if (name != null) {
+                String id = last.idOf.get(kind + ":" + name);
+                Art.worker.execute(() -> {
+                    Bitmap found = Art.load(this, kind, name, id);
+                    if (found != null) runOnUiThread(() -> picture.setImageBitmap(found));
+                });
+            }
+        }
+        LinearLayout words = new LinearLayout(this);
+        words.setOrientation(LinearLayout.VERTICAL);
+        words.setPadding(kind == null ? 0 : dp(12), 0, dp(8), 0);
+        TextView top = Ui.text(this, title, 15, Ui.PRIMARY, true);
+        top.setMaxLines(1);
+        top.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        words.addView(top);
+        if (!subtitle.isEmpty()) {
+            TextView under = Ui.text(this, subtitle, 13, Ui.SECONDARY, false);
+            if (kind != null) {
+                under.setMaxLines(1);
+                under.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            }
+            words.addView(under);
+        }
+        row.addView(words, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        if (!detail.isEmpty()) row.addView(Ui.text(this, detail, 12, Ui.SECONDARY, false));
+        report.addView(row);
+    }
+
+    /** "title / artist" as a row, with the cover if an album is known for it. */
+    private void song(String key, String detail) {
+        int split = key.lastIndexOf(" / ");
+        String album = last.albumOf.get(key);
+        line("album", album, split < 0 ? key : key.substring(0, split),
+                split < 0 ? "" : key.substring(split + 3), detail);
+    }
+
 
     /** Both figures side by side, or why there is nothing to set them against. */
     private void comparison(Report r) {
@@ -332,7 +409,8 @@ public final class StatsActivity extends Activity {
         c.add(Calendar.MONTH, -11);
         SimpleDateFormat month = new SimpleDateFormat("MMM", Locale.getDefault());
         for (int i = 0; i < 12; i++) {
-            names[i] = month.format(c.getTime());
+            String full = month.format(c.getTime());
+            names[i] = full.substring(0, Math.min(3, full.length()));
             Double total = r.periodMonths.get(Report.day(c) / 100);
             totals[i] = total == null ? 0 : total;
             c.add(Calendar.MONTH, 1);
@@ -340,29 +418,42 @@ public final class StatsActivity extends Activity {
         report.addView(new Chart(this, names, totals, true));
     }
 
-    /** A month grid; the brighter the square, the longer that day's listening. */
     private void calendar(Report r) {
         Calendar c = Calendar.getInstance();
         c.set(Calendar.DAY_OF_MONTH, 1);
         c.add(Calendar.MONTH, -monthsBack);
-        text(new SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(c.getTime()), 22);
         LinearLayout nav = new LinearLayout(this);
         nav.setOrientation(LinearLayout.HORIZONTAL);
-        button(nav, "< Earlier", () -> { monthsBack++; show(last); });
-        button(nav, "Later >", () -> { if (monthsBack > 0) monthsBack--; show(last); });
+        nav.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView earlier = Ui.chevron(this), later = Ui.chevron(this);
+        earlier.setRotation(90);
+        later.setRotation(-90);
+        earlier.setContentDescription("Earlier month");
+        later.setContentDescription("Later month");
+        earlier.setOnClickListener(v -> { monthsBack++; show(last); });
+        later.setOnClickListener(v -> { if (monthsBack > 0) monthsBack--; show(last); });
+        later.setAlpha(monthsBack > 0 ? 1f : 0.3f);
+        TextView name = Ui.text(this,
+                new SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(c.getTime()), 17, Ui.PRIMARY, true);
+        name.setGravity(Gravity.CENTER);
+        nav.addView(earlier, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        nav.addView(name, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        nav.addView(later, new LinearLayout.LayoutParams(dp(44), dp(44)));
         report.addView(nav);
+
         double most = 1, total = 0;
-        int month = Report.day(c) / 100;
+        int month = Report.day(c) / 100, today = Report.day(Calendar.getInstance());
         for (Map.Entry<Integer, Double> d : r.calendar.entrySet()) {
             if (d.getKey() / 100 != month) continue;
             most = Math.max(most, d.getValue());
             total += d.getValue();
         }
         int blank = (c.get(Calendar.DAY_OF_WEEK) + 5) % 7, days = c.getActualMaximum(Calendar.DAY_OF_MONTH);
-        week(WEEK, null);
+        week(new String[]{"M", "T", "W", "T", "F", "S", "S"}, null, -1);
         for (int cell = 0; cell < blank + days; cell += 7) {
             String[] labels = new String[7];
             float[] strength = new float[7];
+            int ring = -1;
             for (int i = 0; i < 7; i++) {
                 int number = cell + i - blank + 1;
                 if (number < 1 || number > days) {
@@ -370,41 +461,63 @@ public final class StatsActivity extends Activity {
                     continue;
                 }
                 labels[i] = String.valueOf(number);
+                if (month * 100 + number == today) ring = i;
                 Double v = r.calendar.get(month * 100 + number);
-                strength[i] = v == null ? 0 : (float) (0.25 + 0.75 * v / most);
+                strength[i] = v == null ? 0 : (float) (0.3 + 0.7 * v / most);
             }
-            week(labels, strength);
+            week(labels, strength, ring);
         }
-        text("This month: " + Report.time(total), 15);
+        note("This month: " + Report.time(total));
     }
 
-    private void week(String[] labels, float[] strength) {
+
+    /** Seven round days. strength is null for the weekday headings; ring marks today. */
+    private void week(String[] labels, float[] strength, int ring) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         for (int i = 0; i < 7; i++) {
-            TextView t = new TextView(this);
-            t.setText(labels[i]);
+            boolean filled = strength != null && strength[i] > 0;
+            // Dark figures on bright gold, white on faint gold, grey elsewhere.
+            int colour = filled ? (strength[i] > 0.6f ? 0xff121212 : Ui.PRIMARY) : Ui.SECONDARY;
+            TextView t = Ui.text(this, labels[i], strength == null ? 12 : 14, colour, filled);
             t.setGravity(Gravity.CENTER);
-            t.setPadding(0, 20, 0, 20);
-            if (strength != null && strength[i] > 0) {
-                t.setBackgroundColor(app.morphe.extension.qobuzui.Ui.accent() & 0x00ffffff | (int) (255 * strength[i]) << 24);
+            if (filled || i == ring) {
+                android.graphics.drawable.GradientDrawable dot = new android.graphics.drawable.GradientDrawable();
+                dot.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+                dot.setColor(filled ? Ui.accent() & 0x00ffffff | (int) (255 * strength[i]) << 24 : 0);
+                if (i == ring) dot.setStroke(dp(1.5f), Ui.PRIMARY);
+                t.setBackground(dot);
             }
-            row.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+            LinearLayout cell = new LinearLayout(this);
+            cell.setGravity(Gravity.CENTER);
+            cell.addView(t, new LinearLayout.LayoutParams(dp(38), dp(38)));
+            row.addView(cell, new LinearLayout.LayoutParams(0, dp(44), 1));
         }
         report.addView(row);
     }
 
+
     private void history(Report r) {
-        text("Latest plays (up to 100)", 19);
-        SimpleDateFormat format = new SimpleDateFormat("d MMM HH:mm", Locale.getDefault());
-        StringBuilder all = new StringBuilder();
+        text("Latest plays", 19);
+        if (r.recent.isEmpty()) {
+            note("No plays in this period.");
+            return;
+        }
+        SimpleDateFormat day = new SimpleDateFormat("d MMM", Locale.getDefault());
+        SimpleDateFormat clock = new SimpleDateFormat("HH:mm", Locale.getDefault());
+        String shown = "";
         for (String line : r.recent) {
             int tab = line.indexOf('\t');
-            all.append(format.format(new Date(Long.parseLong(line.substring(0, tab))))).append("  ")
-                    .append(line.substring(tab + 1)).append("\n\n");
+            Date when = new Date(Long.parseLong(line.substring(0, tab)));
+            String date = day.format(when);
+            if (!date.equals(shown)) { // one heading a day, times beside each song
+                shown = date;
+                note(date);
+            }
+            song(line.substring(tab + 1), clock.format(when));
         }
-        text(all.length() == 0 ? "No plays in this period." : all.toString(), 14);
     }
+
 
     private void audio(Report r) {
         if (r.knownQuality == 0) {
@@ -418,43 +531,54 @@ public final class StatsActivity extends Activity {
     }
 
     private void discover(Report r) {
-        text(r.newArtists.size() + " new artists, " + r.newSongs.size() + " new songs", 22);
-        text("New means first seen since statistics began.", 13);
-        listed("New artists", r.newArtists);
-        listed("New songs", r.newSongs);
+        text(r.newArtists.size() + " new artists", 30);
+        note(r.newSongs.size() + " new songs. New means first heard since statistics began.");
+        if (!r.newArtists.isEmpty()) {
+            text("New artists", 19);
+            for (String artist : r.newArtists.subList(0, Math.min(25, r.newArtists.size()))) {
+                line("artist", artist, artist, "", "");
+            }
+        }
+        if (!r.newSongs.isEmpty()) {
+            text("New songs", 19);
+            for (String key : r.newSongs.subList(0, Math.min(25, r.newSongs.size()))) song(key, "");
+        }
     }
+
 
     private void forYou(Report r) {
         text("Your listening personality", 19);
-        text(String.join("\n\n", r.personality()), 15);
-        listed("Rediscover: loved, but not played for a month", r.rediscover);
-        if (!r.byArtist.isEmpty()) {
-            List<Map.Entry<String, Double>> artists = Report.top(r.byArtist, 3);
-            StringBuilder ideas = new StringBuilder("Play more from: ");
-            for (Map.Entry<String, Double> a : artists) ideas.append(a.getKey()).append(", ");
-            ideas.setLength(ideas.length() - 2);
-            if (!r.byGenre.isEmpty()) {
-                ideas.append("\n\nIn the playlist builder, try: ");
-                for (Map.Entry<String, Double> g : Report.top(r.byGenre, 3)) ideas.append(g.getKey()).append(", ");
-                ideas.setLength(ideas.length() - 2);
-            }
-            text("Ideas", 19);
-            text(ideas.toString(), 15);
+        for (String trait : r.personality()) {
+            int split = trait.indexOf(": ");
+            if (split < 0) line(null, null, trait, "", "");
+            else line(null, null, trait.substring(0, split), trait.substring(split + 2), "");
         }
-        button(report, "Share as text", () -> startActivity(Intent.createChooser(
-                new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, summary(last)),
-                "Share statistics")));
+        if (!r.rediscover.isEmpty()) {
+            text("Rediscover", 19);
+            note("Loved, but not played for a month.");
+            for (String key : r.rediscover.subList(0, Math.min(15, r.rediscover.size()))) song(key, "");
+        }
+        if (!r.byArtist.isEmpty()) {
+            text("Play more from", 19);
+            for (Map.Entry<String, Double> a : Report.top(r.byArtist, 3)) {
+                line("artist", a.getKey(), a.getKey(), Report.time(a.getValue()) + " this period", "");
+            }
+        }
+        if (!r.byGenre.isEmpty()) {
+            text("Try in the playlist builder", 19);
+            for (Map.Entry<String, Double> g : Report.top(r.byGenre, 3)) line(null, null, g.getKey(), "", "");
+        }
         LinearLayout holder = new LinearLayout(this);
         holder.setOrientation(LinearLayout.VERTICAL);
-        button(report, "Create share card", () -> preview(holder));
+        text("Share", 19);
+        item("ic_action_share", "Share as text", () -> startActivity(Intent.createChooser(
+                new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, summary(last)),
+                "Share statistics")));
+        item("ic_library_add_to_playlist", "Create share card", () -> preview(holder));
         report.addView(holder);
     }
 
-    private void listed(String title, List<String> items) {
-        if (items.isEmpty()) return;
-        text(title, 19);
-        text(String.join("\n", items.subList(0, Math.min(25, items.size()))), 14);
-    }
+
 
     private String summary(Report r) {
         StringBuilder s = new StringBuilder("My listening, " + PERIODS[chosen].toLowerCase(Locale.ROOT) + "\n\n")
@@ -484,7 +608,8 @@ public final class StatsActivity extends Activity {
                     image.setImageBitmap(drawn);
                     image.setAdjustViewBounds(true);
                     holder.addView(image);
-                    button(holder, "Save and share image", () -> create("image/png", "qobuz-stats.png", CARD));
+                    holder.addView(Ui.item(this, "ic_action_share", "Save and share image",
+                            () -> create("image/png", "qobuz-stats.png", CARD)));
                 });
             } catch (Throwable e) {
                 runOnUiThread(() -> wait.setText("Could not draw the card: " + e.getMessage()));
@@ -553,30 +678,47 @@ public final class StatsActivity extends Activity {
         });
     }
 
-    /** A label over a bar whose length is its share of the largest. */
+    /** Name and time on one line, over a thin rounded bar showing its share of the largest. */
     private void bar(String label, double value, double most) {
-        TextView t = new TextView(this);
-        t.setText(label + "  —  " + Report.time(value));
-        t.setTextSize(14);
-        t.setPadding(0, 16, 0, 4);
-        report.addView(t);
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setPadding(0, dp(10), 0, dp(5));
+        TextView name = Ui.text(this, label, 14, Ui.PRIMARY, false);
+        name.setMaxLines(1);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        head.addView(name, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        TextView time = Ui.text(this, Report.time(value), 12, Ui.SECONDARY, false);
+        time.setPadding(dp(8), 0, 0, 0);
+        head.addView(time);
+        report.addView(head);
         float share = most <= 0 ? 0 : (float) (value / most);
+        LinearLayout track = new LinearLayout(this);
+        track.setOrientation(LinearLayout.HORIZONTAL);
+        track.setBackground(pill(0xff424242));
         View filled = new View(this);
-        filled.setBackgroundColor(app.morphe.extension.qobuzui.Ui.accent());
-        row.addView(filled, new LinearLayout.LayoutParams(0, 14, share));
-        row.addView(new View(this), new LinearLayout.LayoutParams(0, 14, 1 - share));
-        report.addView(row);
+        filled.setBackground(pill(Ui.accent()));
+        track.addView(filled, new LinearLayout.LayoutParams(0, dp(4), share));
+        track.addView(new View(this), new LinearLayout.LayoutParams(0, dp(4), 1 - share));
+        report.addView(track);
     }
 
+    private android.graphics.drawable.GradientDrawable pill(int colour) {
+        android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
+        d.setColor(colour);
+        d.setCornerRadius(dp(2));
+        return d;
+    }
+
+
+    /** Headings (17 to 29) start a card; 30 and over are headline figures. */
     private void text(String value, int size) {
         TextView t = new TextView(this);
         t.setText(value);
         t.setTextSize(size);
-        t.setPadding(0, 32, 0, 0);
+        t.setPadding(0, dp(size >= 30 ? 12 : 4), 0, 0);
         report.addView(t);
     }
+
 
     private Button button(LinearLayout list, String title, Runnable action) {
         Button b = new Button(this);

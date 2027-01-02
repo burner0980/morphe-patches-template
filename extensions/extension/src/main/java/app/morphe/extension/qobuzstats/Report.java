@@ -218,6 +218,7 @@ final class Report {
 
     static String time(double seconds) {
         long minutes = Math.round(seconds / 60);
+        if (minutes < 1 && seconds > 0) return "<1 min";
         return minutes < 60 ? minutes + " min" : minutes / 60 + " h " + minutes % 60 + " min";
     }
 
